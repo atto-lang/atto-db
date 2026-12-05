@@ -1,0 +1,30 @@
+name: SQLite local host reference
+on:
+  pull_request:
+    paths:
+      - 'reference/sqlite-*'
+      - 'docs/local-sqlite-sync-v1.md'
+      - '.github/workflows/sqlite-local-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-and-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bounded model and negative controls
+        run: node reference/sqlite-settlement-model.mjs
+      - name: Native host smoke tests (not guest or power-loss evidence)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke"
+          "$d/smoke" "$d/normal.sqlite"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke-san"
+          "$d/smoke-san" "$d/san.sqlite"
