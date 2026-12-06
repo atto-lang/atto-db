@@ -53,7 +53,7 @@ DECLARE
   v_current_revision bigint := 0;
 BEGIN
   IF p_tenant_id IS NULL OR p_operation_id IS NULL OR p_record_key IS NULL
-     OR p_record_key = '' OR p_expected_revision < 0
+     OR p_record_key = '' OR p_expected_revision IS NULL OR p_expected_revision < 0
      OR p_request_digest IS NULL OR octet_length(p_request_digest) <> 32
      OR p_payload IS NULL THEN
     RAISE EXCEPTION 'invalid Atto sync mutation' USING ERRCODE = '22023';
@@ -133,7 +133,7 @@ AS $function$
 DECLARE
   v_hwm bigint;
 BEGIN
-  IF p_after_sequence < 0 OR p_limit < 1 OR p_limit > 4096 THEN
+  IF p_after_sequence IS NULL OR p_limit IS NULL OR p_after_sequence < 0 OR p_limit < 1 OR p_limit > 4096 THEN
     RAISE EXCEPTION 'invalid Atto sync cursor/page limit' USING ERRCODE = '22023';
   END IF;
   SELECT high_water_mark INTO v_hwm
