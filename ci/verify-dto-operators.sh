@@ -4,6 +4,12 @@ set -euo pipefail
 backend="$1"
 compiler="$2"
 corpus="$3"
+mode="${4:-diagnostic}"
+case "$mode" in
+    diagnostic) required=15; label=DTO_OPERATOR;;
+    arithmetic) required=84; label=DTO_ARITHMETIC_BYTE;;
+    *) exit 2;;
+esac
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/driver.c" <<'C'
@@ -42,24 +48,29 @@ count=0
 failed=0
 declare -A seen=()
 while IFS=$'\t' read -r name expected; do
-    [[ "$name" =~ ^[a-z-]+$ && "$expected" =~ ^[0-9]+$ ]] || exit 2
+    [[ "$expected" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( expected <= 255 )) || exit 2
+    if [[ "$mode" == diagnostic ]]; then
+        [[ "$name" =~ ^[a-z-]+$ ]] || exit 2
+        name="$name.atto"
+    else
+        [[ "$name" =~ ^[a-z0-9_]+-[01]-[0-8]\.atto$ ]] || exit 2
+    fi
     [[ -z "${seen[$name]+present}" ]] || { echo "Duplicate fixture: $name" >&2; exit 2; }
     seen[$name]=1
-    src="$corpus/$name.atto"
+    src="$corpus/$name"
     [[ -f "$src" ]] || exit 2
     if actual="$(run_case "$src")" && [[ "$actual" == "$expected" ]]; then
-        printf 'DTO_OPERATOR %s %s PASS %s\n' "$backend" "$name" "$actual"
+        printf '%s %s %s PASS %s\n' "$label" "$backend" "$name" "$actual"
     else
-        printf 'DTO_OPERATOR %s %s FAIL expected=%s actual=%q\n' "$backend" "$name" "$expected" "${actual:-}"
+        printf '%s %s %s FAIL expected=%s actual=%q\n' "$label" "$backend" "$name" "$expected" "${actual:-}"
         failed=$((failed+1))
     fi
     count=$((count+1))
 done < "$corpus/manifest.tsv"
-test "$count" -eq 15
+test "$count" -eq "$required"
 for src in "$corpus"/*.atto; do
     name="${src##*/}"
-    name="${name%.atto}"
     [[ -n "${seen[$name]+present}" ]] || { echo "Unlisted fixture: $name" >&2; exit 2; }
 done
-echo "DTO_OPERATOR_SUMMARY backend=$backend total=$count failed=$failed"
+echo "${label}_SUMMARY backend=$backend total=$count failed=$failed"
 test "$failed" -eq 0

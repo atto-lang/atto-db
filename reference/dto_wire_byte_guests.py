@@ -14,7 +14,7 @@ BYTE_HELPER = """fnc encoded_byte(int n, int i): int {
 }
 """
 
-def generate(vectors, out):
+def generate(vectors, out, byte_helper=BYTE_HELPER):
     out.mkdir()
     rows=[]
     for line in vectors.read_text().splitlines():
@@ -34,7 +34,7 @@ def generate(vectors, out):
             for index,expected in enumerate(data):
                 filename=f"{name}-{field}-{index}.atto"
                 expression=f"encoded_byte({literal(n)}, {index})"
-                source=HELPERS+BYTE_HELPER+"pub fnc main(): int { return "+expression+"; }\n"
+                source=HELPERS+byte_helper+"pub fnc main(): int { return "+expression+"; }\n"
                 (out/filename).write_text(source)
                 rows.append((filename,expected))
     if len(rows)!=84 or len({r[0] for r in rows})!=len(rows): raise ValueError("case inventory")
