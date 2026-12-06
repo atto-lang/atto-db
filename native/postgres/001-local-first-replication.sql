@@ -152,3 +152,28 @@ BEGIN
    LIMIT p_limit;
 END;
 $function$;
+
+
+-- Consistent snapshot: records and the committed high-water mark come from
+-- one PostgreSQL statement snapshot, including the empty-database case.
+CREATE OR REPLACE FUNCTION atto_sync.read_snapshot(p_tenant_id uuid)
+RETURNS TABLE(high_water_mark bigint, snapshot_rows jsonb)
+LANGUAGE sql
+STABLE
+AS $function$
+  SELECT h.high_water_mark,
+         COALESCE(
+           jsonb_agg(
+             jsonb_build_object(
+               'record_key', r.record_key,
+               'revision', r.revision,
+               'payload_base64', encode(r.payload, 'base64')
+             ) ORDER BY r.record_key
+           ) FILTER (WHERE r.record_key IS NOT NULL),
+           '[]'::jsonb
+         )
+    FROM atto_sync.tenant_streams h
+    LEFT JOIN atto_sync.records r ON r.tenant_id = h.tenant_id
+   WHERE h.tenant_id = p_tenant_id
+   GROUP BY h.high_water_mark;
+$function$;
