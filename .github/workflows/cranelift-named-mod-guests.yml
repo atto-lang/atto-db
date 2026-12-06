@@ -1,0 +1,51 @@
+name: Cranelift direct named remainder/modulus golden guests
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_wire_named_mod_guests.py'
+      - 'fixtures/dto-wire-v1.tsv'
+      - 'ci/verify-cranelift-named-mod.sh'
+      - '.github/workflows/cranelift-named-mod-guests.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact DB source and build pinned Cranelift
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git init "$RUNNER_TEMP/cranelift"
+          git -C "$RUNNER_TEMP/cranelift" fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 692070f5b2d46bfce68d3493b45c2ec735a20a52
+          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse FETCH_HEAD)" = 692070f5b2d46bfce68d3493b45c2ec735a20a52
+          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse 'FETCH_HEAD^{tree}')" = 0749359df2311b42ea0dc8f1a3e3aa4dca81c0ed
+          git -C "$RUNNER_TEMP/cranelift" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/cranelift"
+          cargo build --locked --bin orescranelift
+      - name: Execute direct-main named mod/rem guests
+        run: |
+          set -euo pipefail
+          python3 reference/dto_wire_named_mod_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/named"
+          cmp "$RUNNER_TEMP/named/manifest.tsv" "$RUNNER_TEMP/named/manifest.tsv"
+          test "$(wc -l < "$RUNNER_TEMP/named/manifest.tsv")" -eq 84
+          while IFS=$'\t' read -r name expected; do
+            test "$(target/debug/orescranelift run "$RUNNER_TEMP/named/$name")" = "$expected"
+            echo "CRANELIFT_NAMED_MOD $name $expected"
+          done < "$RUNNER_TEMP/named/manifest.tsv"
+          while IFS=$'\t' read -r name expected; do
+            test "$(target/debug/orescranelift run "$RUNNER_TEMP/named/$name")" = "$expected"
+            echo "CRANELIFT_NAMED_INTRINSIC $name $expected"
+          done < "$RUNNER_TEMP/named/specials.tsv"
+          if target/debug/orescranelift run "$RUNNER_TEMP/named/zero-divisor.atto" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then
+            echo "zero divisor unexpectedly succeeded" >&2; exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/out"
+          grep -Eiq 'divisor|division' "$RUNNER_TEMP/err"
