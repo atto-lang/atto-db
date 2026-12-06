@@ -26,6 +26,11 @@ BEGIN
   IF s <> 'conflict' OR rev <> 1 THEN RAISE EXCEPTION 'stale revision was accepted'; END IF;
 
   SELECT count(*) INTO n FROM atto_sync.changes WHERE tenant_id=t;
+  IF n <> 1 THEN RAISE EXCEPTION 'changefeed count mismatch'; END IF;
+
+  SELECT high_water_mark, jsonb_array_length(snapshot_rows) INTO seq, n
+    FROM atto_sync.read_snapshot(t);
+  IF seq <> 1 OR n <> 1 THEN RAISE EXCEPTION 'snapshot/HWM consistency failed'; END IF;
   IF n <> 1 THEN RAISE EXCEPTION 'changefeed does not match committed operations'; END IF;
   SELECT count(*) INTO n FROM atto_sync.read_changes(t, 0, 10);
   IF n <> 1 THEN RAISE EXCEPTION 'changefeed pull failed'; END IF;
