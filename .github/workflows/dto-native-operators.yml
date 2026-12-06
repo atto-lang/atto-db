@@ -1,0 +1,84 @@
+name: DTO minimal native operator diagnostics
+on:
+  pull_request:
+    paths:
+      - 'tests/guest/parity/dto-operators/**'
+      - 'ci/verify-dto-operators.sh'
+      - 'formal/dto_byte_shift_equivalence.smt2'
+      - 'formal/dto_byte_arithmetic.smt2'
+      - '.github/workflows/dto-native-operators.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            repo: atto-source.llvm
+            sha: 084b973c1ae6af202a591ea8a08f702fb6353159
+          - backend: forge
+            repo: atto-source.forge
+            sha: 70542c104d8685c0ff2ecd3dcd7d84e6d16f1e7e
+          - backend: cranelift
+            repo: atto-source.cranelift
+            sha: 192a1f9a42d99b693a4edb82f6064b2d60db0874
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Fetch immutable public compiler and build
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          BACKEND: ${{ matrix.backend }}
+          COMPILER_REPO: ${{ matrix.repo }}
+          COMPILER_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD HEAD^{tree}
+          d="$RUNNER_TEMP/compiler"
+          git init "$d"
+          git -C "$d" fetch --no-tags --depth=1 "https://github.com/atto-lang/$COMPILER_REPO.git" "$COMPILER_SHA"
+          git -C "$d" checkout --detach FETCH_HEAD
+          test "$(git -C "$d" rev-parse HEAD)" = "$COMPILER_SHA"
+          git -C "$d" rev-parse HEAD HEAD^{tree}
+          cd "$d"
+          case "$BACKEND" in
+            llvm) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF; cmake --build build --target oreslang-llvmc --parallel 2;;
+            forge) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release; cmake --build build --target oresforge --parallel 2;;
+            cranelift) cargo build --locked --bin orescranelift;;
+          esac
+      - name: Execute every minimal fixture and require exact output
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: bash ci/verify-dto-operators.sh "$BACKEND" "$RUNNER_TEMP/compiler" "$PWD/tests/guest/parity/dto-operators"
+  shift-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Exact solver results
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD HEAD^{tree}
+          sudo apt-get update
+          sudo apt-get install -y z3
+          timeout 30 z3 -smt2 formal/dto_byte_shift_equivalence.smt2 > /tmp/actual
+          printf 'unsat\nunsat\nsat\nsat\n' > /tmp/expected
+          cat /tmp/actual
+          cmp /tmp/expected /tmp/actual
+          timeout 30 z3 -smt2 formal/dto_byte_arithmetic.smt2 > /tmp/arithmetic-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\n' > /tmp/arithmetic-expected
+          cat /tmp/arithmetic-actual
+          cmp /tmp/arithmetic-expected /tmp/arithmetic-actual

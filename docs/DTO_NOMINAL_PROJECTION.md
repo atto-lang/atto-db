@@ -1,0 +1,2 @@
+# Nominal DTO mapping guest
+This explicit source-level conversion projects two fields of AccountRow into a distinct AccountDto with reversed declaration order, then checks snapshot behavior and invariance under changing the omitted field. It is a manually authored mapping, not compiler-generated metadata, a wire codec, proof of zero allocations or full DTO support. The positive result is 42; individual mutations must trigger the corresponding return 1 or 2. Compiler rejection is recorded as a gap, not a pass.

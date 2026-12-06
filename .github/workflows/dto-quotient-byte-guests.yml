@@ -1,0 +1,84 @@
+name: DTO quotient-only native bytes
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_wire_*guests.py'
+      - 'fixtures/dto-wire-v1.tsv'
+      - 'ci/verify-dto-operators.sh'
+      - 'formal/dto_byte_quotient_only.smt2'
+      - '.github/workflows/dto-quotient-byte-guests.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            repo: atto-source.llvm
+            sha: 2e950157579a79406ae666f718f028941458b6a5
+          - backend: forge
+            repo: atto-source.forge
+            sha: 81347196f395cc72ca1353897b2cc4b3319da765
+          - backend: cranelift
+            repo: atto-source.cranelift
+            sha: 692070f5b2d46bfce68d3493b45c2ec735a20a52
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Fetch immutable public compiler and build
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          BACKEND: ${{ matrix.backend }}
+          COMPILER_REPO: ${{ matrix.repo }}
+          COMPILER_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD HEAD^{tree}
+          d="$RUNNER_TEMP/compiler"
+          git init "$d"
+          git -C "$d" fetch --no-tags --depth=1 "https://github.com/atto-lang/$COMPILER_REPO.git" "$COMPILER_SHA"
+          git -C "$d" checkout --detach FETCH_HEAD
+          test "$(git -C "$d" rev-parse HEAD)" = "$COMPILER_SHA"
+          git -C "$d" rev-parse HEAD HEAD^{tree}
+          cd "$d"
+          case "$BACKEND" in
+            llvm) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF; cmake --build build --target oreslang-llvmc --parallel 2;;
+            forge) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release; cmake --build build --target oresforge --parallel 2;;
+            cranelift) cargo build --locked --bin orescranelift;;
+          esac
+      - name: Generate and execute every quotient-only byte guest
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          python3 reference/dto_wire_byte_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/bitwise"
+          python3 reference/dto_wire_quotient_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/arithmetic"
+          cmp "$RUNNER_TEMP/bitwise/manifest.tsv" "$RUNNER_TEMP/arithmetic/manifest.tsv"
+          bash ci/verify-dto-operators.sh "$BACKEND" "$RUNNER_TEMP/compiler" "$RUNNER_TEMP/arithmetic" arithmetic
+  quotient-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Prove checked multiply, subtract and normalized division
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          timeout 30 z3 -smt2 formal/dto_byte_quotient_only.smt2 > /tmp/quotient-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\n' > /tmp/quotient-expected
+          cat /tmp/quotient-actual
+          cmp /tmp/quotient-expected /tmp/quotient-actual

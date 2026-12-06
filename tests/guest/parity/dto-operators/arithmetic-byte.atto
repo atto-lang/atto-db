@@ -1,0 +1,2 @@
+fnc byte_value(int n): int { if (Integer.rem(n, 256) < 0) then return Integer.rem(n, 256) + 256; fi return Integer.rem(n, 256); }
+pub fnc main(): int { return byte_value(-214); }
