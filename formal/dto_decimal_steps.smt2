@@ -1,0 +1,41 @@
+; Decimal parse/format step invariant, nonnegative magnitude <= 2^63.
+; No claim of verification of a production parser.
+(set-logic QF_LIA)
+(declare-const limit Int)
+(declare-const acc Int)
+(declare-const digit Int)
+(assert (or (= limit 9223372036854775807) (= limit 9223372036854775808)))
+(assert (and (>= acc 0) (<= acc limit) (>= digit 0) (<= digit 9)))
+(define-fun next () Int (+ (* 10 acc) digit))
+(define-fun admit () Bool (or (< acc (div limit 10)) (and (= acc (div limit 10)) (<= digit (mod limit 10)))))
+; Pre-multiply check is necessary and sufficient for the next magnitude.
+(push)
+(assert (distinct admit (<= next limit)))
+(check-sat)
+(pop)
+; Valid step cannot exceed signed negative-domain magnitude.
+(push)
+(assert admit)
+(assert (> next 9223372036854775808))
+(check-sat)
+(pop)
+; Appending a digit and then splitting recovers the previous state.
+(push)
+(assert (or (distinct (div next 10) acc) (distinct (mod next 10) digit)))
+(check-sat)
+(pop)
+; The strict quotient-only guard wrongly rejects the last valid digit.
+(push)
+(assert (= acc (div limit 10)))
+(assert (= digit (mod limit 10)))
+(assert admit)
+(assert (not (< acc (div limit 10))))
+(check-sat)
+(pop)
+; Quotient-only non-strict guard can accept an overflowing last digit.
+(push)
+(assert (= acc (div limit 10)))
+(assert (> digit (mod limit 10)))
+(assert (> next limit))
+(check-sat)
+(pop)
