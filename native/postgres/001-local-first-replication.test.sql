@@ -8,7 +8,7 @@ DECLARE
   other_d bytea := decode(repeat('22', 32), 'hex');
   s text; rev bigint; seq bigint; n integer;
 BEGIN
-  SELECT status, revision, sequence INTO s, rev, seq
+  SELECT status, revision, change_sequence INTO s, rev, seq
     FROM atto_sync.apply_mutation(t, op, d, 'doc-1', 0, convert_to('one','UTF8'));
   IF s <> 'applied' OR rev <> 1 OR seq <> 1 THEN RAISE EXCEPTION 'first apply failed'; END IF;
 
