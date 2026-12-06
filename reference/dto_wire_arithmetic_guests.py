@@ -28,8 +28,8 @@ def helper():
 """)
     return "".join(lines)
 
-def run(vectors, out):
-    generate(vectors, out, byte_helper=helper())
+def run(vectors, out, byte_helper=None):
+    generate(vectors, out, byte_helper=helper() if byte_helper is None else byte_helper)
     # Independently derive all byte labels from the numeric columns.
     rows = []
     def canonical(n):
