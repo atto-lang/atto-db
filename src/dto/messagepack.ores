@@ -1,0 +1,48 @@
+// Bounded candidate guest DTO writer; owned List allocation, not zero-GC.
+define module dto_messagepack as
+  fnc tag(int n): int {
+    if n >= -32 && n <= 127; then return -1; fi
+    if n >= 0; then
+      if n <= 255; then return 204; fi
+      if n <= 65535; then return 205; fi
+      if n <= 4294967295; then return 206; fi
+      return 207;
+    fi
+    if n >= -128; then return 208; fi
+    if n >= -32768; then return 209; fi
+    if n >= -2147483648; then return 210; fi
+    return 211;
+  }
+  fnc width(int t): int {
+    if t == -1; then return 1; fi
+    if t == 204 || t == 208; then return 2; fi
+    if t == 205 || t == 209; then return 3; fi
+    if t == 206 || t == 210; then return 5; fi
+    return 9;
+  }
+  fnc append_integer(borrow mut List<int> output, int n): void {
+    val int t = tag(n);
+    val int w = width(t);
+    if t == -1; then
+      output.add(n & 255);
+      return;
+    fi
+    output.add(t);
+    for (let i = 1; i < w; i++) {
+      output.add((n >>> ((w - i - 1) * 8)) & 255);
+    }
+    return;
+  }
+  pub fnc encode(int account_id, int balance): List<int> {
+    val List<int> output = new List<int>();
+    output.add(130); output.add(170);
+    output.add(97); output.add(99); output.add(99); output.add(111);
+    output.add(117); output.add(110); output.add(116); output.add(95);
+    output.add(105); output.add(100);
+    append_integer(borrow! mut output, account_id);
+    output.add(167); output.add(98); output.add(97); output.add(108);
+    output.add(97); output.add(110); output.add(99); output.add(101);
+    append_integer(borrow! mut output, balance);
+    return output;
+  }
+end

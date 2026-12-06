@@ -1,0 +1,1 @@
+Candidate AttoLang contiguous owned List<int> writer. Twelve separate guest fixtures compare all bytes with the committed TSV. Uses the existing borrow syntax for the internal append helper. This allocates a List and is not an allocation-free caller-buffer implementation. No production codec or backend parity claim until actual guest execution. The C reference remains separate.
