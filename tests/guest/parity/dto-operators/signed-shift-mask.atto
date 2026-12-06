@@ -1,0 +1,2 @@
+fnc shifted(int n, int k): int { return (n >> k) & 255; }
+pub fnc main(): int { return shifted(-214, 0); }
