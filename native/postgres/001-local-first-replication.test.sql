@@ -6,7 +6,7 @@ DECLARE
   op uuid := '00000000-0000-4000-8000-000000000011';
   d bytea := decode(repeat('11', 32), 'hex');
   other_d bytea := decode(repeat('22', 32), 'hex');
-  s text; rev bigint; seq bigint; n integer;
+  s text; rev bigint; seq bigint; n integer; snap jsonb;
 BEGIN
   SELECT status, revision, change_sequence INTO s, rev, seq
     FROM atto_sync.apply_mutation(t, op, d, 'doc-1', 0, convert_to('one','UTF8'));
@@ -33,6 +33,17 @@ BEGIN
   IF seq <> 1 OR n <> 1 THEN RAISE EXCEPTION 'snapshot/HWM consistency failed'; END IF;
   SELECT count(*) INTO n FROM atto_sync.read_changes(t, 0, 10);
   IF n <> 1 THEN RAISE EXCEPTION 'changefeed pull failed'; END IF;
+
+  SELECT snapshot_rows INTO snap FROM atto_sync.read_snapshot('00000000-0000-4000-8000-000000000099');
+  IF snap <> '[]'::jsonb THEN RAISE EXCEPTION 'empty tenant snapshot failed'; END IF;
+
+  IF atto_sync.compact_changes(t, 1) <> 2 THEN RAISE EXCEPTION 'compaction floor failed'; END IF;
+  BEGIN
+    PERFORM * FROM atto_sync.read_changes(t, 0, 10);
+    RAISE EXCEPTION 'expired cursor was silently accepted';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
 END;
 $test$;
 ROLLBACK;
