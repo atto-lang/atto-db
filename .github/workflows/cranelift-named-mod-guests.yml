@@ -38,14 +38,14 @@ jobs:
           cmp "$RUNNER_TEMP/reference/manifest.tsv" "$RUNNER_TEMP/named/manifest.tsv"
           test "$(wc -l < "$RUNNER_TEMP/named/manifest.tsv")" -eq 84
           while IFS=$'\t' read -r name expected; do
-            test "$(target/debug/orescranelift run "$RUNNER_TEMP/named/$name")" = "$expected"
+            test "$("$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/$name")" = "$expected"
             echo "CRANELIFT_NAMED_MOD $name $expected"
           done < "$RUNNER_TEMP/named/manifest.tsv"
           while IFS=$'\t' read -r name expected; do
-            test "$(target/debug/orescranelift run "$RUNNER_TEMP/named/$name")" = "$expected"
+            test "$("$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/$name")" = "$expected"
             echo "CRANELIFT_NAMED_INTRINSIC $name $expected"
           done < "$RUNNER_TEMP/named/specials.tsv"
-          if target/debug/orescranelift run "$RUNNER_TEMP/named/zero-divisor.atto" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then
+          if "$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/zero-divisor.atto" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then
             echo "zero divisor unexpectedly succeeded" >&2; exit 1
           fi
           test ! -s "$RUNNER_TEMP/out"
