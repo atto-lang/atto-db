@@ -7,12 +7,10 @@ import sys
 from dto_wire_tag_guests import HELPERS, read_int, literal
 
 BYTE_HELPER = """fnc encoded_byte(int n, int i): int {
-  let t = tag(n);
-  let w = width(t);
-  if (i < 0) || (i >= w) then return -1; fi
-  if t eq -1 then return n & 255; fi
-  if i eq 0 then return t; fi
-  return (n >>> ((w - i - 1) * 8)) & 255;
+  if (i < 0) || (i >= width(tag(n))) then return -1; fi
+  if tag(n) eq -1 then return n & 255; fi
+  if i eq 0 then return tag(n); fi
+  return (n >>> ((width(tag(n)) - i - 1) * 8)) & 255;
 }
 """
 
