@@ -33,8 +33,9 @@ jobs:
       - name: Execute direct-main named mod/rem guests
         run: |
           set -euo pipefail
+          python3 reference/dto_wire_byte_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/reference"
           python3 reference/dto_wire_named_mod_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/named"
-          cmp "$RUNNER_TEMP/named/manifest.tsv" "$RUNNER_TEMP/named/manifest.tsv"
+          cmp "$RUNNER_TEMP/reference/manifest.tsv" "$RUNNER_TEMP/named/manifest.tsv"
           test "$(wc -l < "$RUNNER_TEMP/named/manifest.tsv")" -eq 84
           while IFS=$'\t' read -r name expected; do
             test "$(target/debug/orescranelift run "$RUNNER_TEMP/named/$name")" = "$expected"
