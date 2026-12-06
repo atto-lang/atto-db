@@ -1,0 +1,33 @@
+#define _POSIX_C_SOURCE 200809L
+#include "sqlite_local_store.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(void){
+ char p[]="/tmp/atto-sqlite-XXXXXX";int fd=mkstemp(p);assert(fd>=0);close(fd);
+ const uint8_t a[32]={1,2,3},b[32]={4,5,6};atto_sqlite_store*s=0;
+ assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
+ atto_sqlite_result r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_OK&&r.version==1&&r.change_sequence==1);
+ r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED);
+ r=atto_sqlite_put(s,"op1",b,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_ID_COLLISION);
+ int64_t read_version=0;void *read_payload=0;size_t read_length=0;
+ assert(atto_sqlite_get(s,"doc",&read_version,&read_payload,&read_length)==ATTO_SQLITE_OK);
+ assert(read_version==1&&read_length==4&&memcmp(read_payload,"one",4)==0);atto_sqlite_free(read_payload);
+ atto_sqlite_outbox_event event;assert(atto_sqlite_next_outbox(s,&event)==ATTO_SQLITE_OK);
+ assert(strcmp(event.operation_id,"op1")==0&&strcmp(event.record_key,"doc")==0&&event.version==1&&event.payload_length==4);
+ atto_sqlite_free_outbox_event(&event);
+ r=atto_sqlite_put(s,"op2",b,"doc",0,"two",4);assert(r.status==ATTO_SQLITE_CONFLICT);
+ assert(atto_sqlite_ack_outbox(s,"op1")==ATTO_SQLITE_OK);
+ assert(atto_sqlite_ack_outbox(s,"missing")==ATTO_SQLITE_NOT_FOUND);
+ int64_t c=-1;assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==0);
+ r=atto_sqlite_apply_remote(s,2,"r2",b,"remote",1,"x",2);assert(r.status==ATTO_SQLITE_GAP&&r.change_sequence==1);
+ r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_OK);
+ r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_REPLAYED);
+ r=atto_sqlite_apply_remote(s,1,"r1",b,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_ID_COLLISION);
+ atto_sqlite_close(s);assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==1);
+ r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED);
+ atto_sqlite_close(s);unlink(p);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
+}

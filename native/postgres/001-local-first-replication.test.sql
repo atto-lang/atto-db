@@ -1,0 +1,39 @@
+-- PostgreSQL integration assertions for 001-local-first-replication.sql
+BEGIN;
+DO $test$
+DECLARE
+  t uuid := '00000000-0000-4000-8000-000000000001';
+  op uuid := '00000000-0000-4000-8000-000000000011';
+  d bytea := decode(repeat('11', 32), 'hex');
+  other_d bytea := decode(repeat('22', 32), 'hex');
+  s text; rev bigint; seq bigint; n integer;
+BEGIN
+  SELECT status, revision, change_sequence INTO s, rev, seq
+    FROM atto_sync.apply_mutation(t, op, d, 'doc-1', 0, convert_to('one','UTF8'));
+  IF s <> 'applied' OR rev <> 1 OR seq <> 1 THEN RAISE EXCEPTION 'first apply failed'; END IF;
+
+  SELECT status, revision, sequence INTO s, rev, seq
+    FROM atto_sync.apply_mutation(t, op, d, 'doc-1', 0, convert_to('one','UTF8'));
+  IF s <> 'duplicate' OR rev <> 1 OR seq <> 1 THEN RAISE EXCEPTION 'idempotent replay failed'; END IF;
+
+  SELECT status INTO s
+    FROM atto_sync.apply_mutation(t, op, other_d, 'doc-1', 0, convert_to('tamper','UTF8'));
+  IF s <> 'id_collision' THEN RAISE EXCEPTION 'operation digest collision was accepted'; END IF;
+
+  SELECT status, revision INTO s, rev
+    FROM atto_sync.apply_mutation(t, '00000000-0000-4000-8000-000000000012',
+      other_d, 'doc-1', 0, convert_to('stale','UTF8'));
+  IF s <> 'conflict' OR rev <> 1 THEN RAISE EXCEPTION 'stale revision was accepted'; END IF;
+
+  SELECT count(*) INTO n FROM atto_sync.changes WHERE tenant_id=t;
+  IF n <> 1 THEN RAISE EXCEPTION 'changefeed count mismatch'; END IF;
+
+  SELECT high_water_mark, jsonb_array_length(snapshot_rows) INTO seq, n
+    FROM atto_sync.read_snapshot(t);
+  IF seq <> 1 OR n <> 1 THEN RAISE EXCEPTION 'snapshot/HWM consistency failed'; END IF;
+  IF n <> 1 THEN RAISE EXCEPTION 'changefeed does not match committed operations'; END IF;
+  SELECT count(*) INTO n FROM atto_sync.read_changes(t, 0, 10);
+  IF n <> 1 THEN RAISE EXCEPTION 'changefeed pull failed'; END IF;
+END;
+$test$;
+ROLLBACK;

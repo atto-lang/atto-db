@@ -1,0 +1,26 @@
+#ifndef ATTO_SQLITE_LOCAL_STORE_H
+#define ATTO_SQLITE_LOCAL_STORE_H
+#include <stddef.h>
+#include <stdint.h>
+typedef struct atto_sqlite_store atto_sqlite_store;
+typedef enum { ATTO_SQLITE_OK=0, ATTO_SQLITE_REPLAYED, ATTO_SQLITE_CONFLICT, ATTO_SQLITE_ID_COLLISION, ATTO_SQLITE_NOT_FOUND, ATTO_SQLITE_GAP, ATTO_SQLITE_UNKNOWN, ATTO_SQLITE_INVALID, ATTO_SQLITE_ERROR } atto_sqlite_status;
+typedef struct { atto_sqlite_status status; int64_t version; int64_t change_sequence; } atto_sqlite_result;
+typedef struct {
+  char *operation_id;
+  uint8_t request_digest[32];
+  char *record_key;
+  int64_t version;
+  void *payload;
+  size_t payload_length;
+} atto_sqlite_outbox_event;
+atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
+void atto_sqlite_close(atto_sqlite_store *);
+atto_sqlite_result atto_sqlite_put(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
+atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
+void atto_sqlite_free(void *);
+atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *,atto_sqlite_outbox_event *);
+void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *);
+atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store *,const char *);
+atto_sqlite_status atto_sqlite_get_remote_cursor(atto_sqlite_store *,int64_t *);
+atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store *,int64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
+#endif

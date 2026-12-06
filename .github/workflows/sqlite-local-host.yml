@@ -1,0 +1,68 @@
+name: SQLite local host reference
+on:
+  pull_request:
+    paths:
+      - 'reference/sqlite-*'
+      - 'native/sqlite_local_store.*'
+      - 'native/postgres/**'
+      - 'docs/local-sqlite-sync-v1.md'
+      - '.github/workflows/sqlite-local-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-and-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bounded SQLite settlement model and negative controls
+        run: node reference/sqlite-settlement-model.mjs
+      - name: Bounded local-first replication model and mutation controls
+        run: node reference/sqlite-replication-model.mjs
+      - name: SQLite transactional adapter (GCC and sanitizers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store"
+          "$d/sqlite-store"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
+      - name: PostgreSQL 17 replication receiver integration assertions
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.sql
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.test.sql
+      - name: Native host smoke tests (not guest or power-loss evidence)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke"
+          "$d/smoke" "$d/normal.sqlite"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke-san"
+          "$d/smoke-san" "$d/san.sqlite"

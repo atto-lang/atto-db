@@ -1,0 +1,145 @@
+#include "sqlite_local_store.h"
+#include <sqlite3.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+struct atto_sqlite_store { sqlite3 *db; };
+static int ex(sqlite3*d,const char*q){return sqlite3_exec(d,q,0,0,0);}
+static int prep(sqlite3*d,sqlite3_stmt**s,const char*q){return sqlite3_prepare_v2(d,q,-1,s,0);}
+static int bt(sqlite3_stmt*s,int i,const char*v){return sqlite3_bind_text(s,i,v,-1,SQLITE_TRANSIENT);}
+static int bb(sqlite3_stmt*s,int i,const void*v,size_t n){return n>(size_t)INT_MAX?SQLITE_TOOBIG:sqlite3_bind_blob(s,i,v,(int)n,SQLITE_TRANSIENT);}
+static void fin(sqlite3_stmt*s){if(s)sqlite3_finalize(s);}
+static atto_sqlite_status failure(int rc){(void)rc;return ATTO_SQLITE_ERROR;}
+static const char *ddl=
+"CREATE TABLE IF NOT EXISTS records(k TEXT PRIMARY KEY,v INTEGER NOT NULL CHECK(v>0),b BLOB NOT NULL);"
+"CREATE TABLE IF NOT EXISTS ops(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),k TEXT NOT NULL,v INTEGER NOT NULL);"
+"CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE REFERENCES ops(id),k TEXT NOT NULL,v INTEGER NOT NULL,b BLOB NOT NULL);"
+"CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY REFERENCES ops(id),acked INTEGER NOT NULL DEFAULT 0 CHECK(acked IN(0,1)));"
+"CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),seq INTEGER NOT NULL UNIQUE,k TEXT NOT NULL,v INTEGER NOT NULL);"
+"CREATE TABLE IF NOT EXISTS sync_meta(id INTEGER PRIMARY KEY CHECK(id=1),cursor INTEGER NOT NULL CHECK(cursor>=0));"
+"INSERT OR IGNORE INTO sync_meta VALUES(1,0);";
+atto_sqlite_status atto_sqlite_open(const char*p,atto_sqlite_store**o){
+ if(!p||!*p||!o)return ATTO_SQLITE_INVALID;*o=0;
+ atto_sqlite_store*s=calloc(1,sizeof(*s));if(!s)return ATTO_SQLITE_ERROR;
+ int r=sqlite3_open_v2(p,&s->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,0);
+ if(r!=SQLITE_OK)goto bad;
+ if(ex(s->db,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA busy_timeout=5000;")!=SQLITE_OK)goto bad;
+ sqlite3_stmt*q=0;
+ if(prep(s->db,&q,"PRAGMA journal_mode=WAL")!=SQLITE_OK||sqlite3_step(q)!=SQLITE_ROW||sqlite3_stricmp((const char*)sqlite3_column_text(q,0),"wal")){fin(q);goto bad;}fin(q);
+ q=0;if(prep(s->db,&q,"PRAGMA synchronous")!=SQLITE_OK||sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=2){fin(q);goto bad;}fin(q);
+ q=0;if(prep(s->db,&q,"PRAGMA foreign_keys")!=SQLITE_OK||sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=1){fin(q);goto bad;}fin(q);
+ if(ex(s->db,ddl)!=SQLITE_OK)goto bad;*o=s;return ATTO_SQLITE_OK;
+bad:if(s->db)sqlite3_close_v2(s->db);free(s);return ATTO_SQLITE_ERROR;
+}
+void atto_sqlite_close(atto_sqlite_store*s){if(s){sqlite3_close_v2(s->db);free(s);}}
+atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n){
+ atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
+ sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");if(r!=SQLITE_OK){o.status=failure(r);return o;}
+ r=prep(db,&q,"SELECT d,v FROM ops WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);
+ if(r==SQLITE_ROW){const void*x=sqlite3_column_blob(q,0);int z=sqlite3_column_bytes(q,0);int same=x&&z==32&&!memcmp(x,d,32);o.version=sqlite3_column_int64(q,1);fin(q);ex(db,"ROLLBACK");o.status=same?ATTO_SQLITE_REPLAYED:ATTO_SQLITE_ID_COLLISION;return o;}fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ int64_t cur=0;r=prep(db,&q,"SELECT v FROM records WHERE k=?1");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_step(q);if(r==SQLITE_ROW)cur=sqlite3_column_int64(q,0);else if(r!=SQLITE_DONE){fin(q);goto bad;}fin(q);q=0;
+ if(cur!=expected){ex(db,"ROLLBACK");o.status=ATTO_SQLITE_CONFLICT;o.version=cur;return o;}int64_t next=cur+1;
+ r=prep(db,&q,"INSERT INTO records VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=excluded.v,b=excluded.b");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,next);if(r==SQLITE_OK)r=bb(q,3,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ r=prep(db,&q,"INSERT INTO ops VALUES(?1,?2,?3,?4)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bb(q,2,d,32);if(r==SQLITE_OK)r=bt(q,3,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,4,next);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ r=prep(db,&q,"INSERT INTO changes(id,k,v,b) VALUES(?1,?2,?3,?4)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bt(q,2,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,3,next);if(r==SQLITE_OK)r=bb(q,4,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ r=prep(db,&q,"INSERT INTO outbox(id) VALUES(?1)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ r=prep(db,&q,"SELECT seq FROM changes WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);if(r!=SQLITE_ROW)goto bad;o.change_sequence=sqlite3_column_int64(q,0);fin(q);
+ if(ex(db,"COMMIT")!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=next;return o;
+bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
+}
+atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store*s,const char*id){
+ if(!s||!id||!*id)return ATTO_SQLITE_INVALID;sqlite3_stmt*q=0;int r=prep(s->db,&q,"UPDATE outbox SET acked=1 WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);int n=sqlite3_changes(s->db);fin(q);if(r!=SQLITE_DONE)return failure(r);return n?ATTO_SQLITE_OK:ATTO_SQLITE_NOT_FOUND;
+}
+atto_sqlite_status atto_sqlite_get_remote_cursor(atto_sqlite_store*s,int64_t*o){
+ if(!s||!o)return ATTO_SQLITE_INVALID;sqlite3_stmt*q=0;int r=prep(s->db,&q,"SELECT cursor FROM sync_meta WHERE id=1");if(r==SQLITE_OK)r=sqlite3_step(q);if(r==SQLITE_ROW)*o=sqlite3_column_int64(q,0);fin(q);return r==SQLITE_ROW?ATTO_SQLITE_OK:failure(r);
+}
+atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store*s,int64_t seq,const char*id,const uint8_t d[32],const char*k,int64_t v,const void*b,size_t n){
+ atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||seq<=0||!id||!*id||!d||!k||!*k||v<=0||(!b&&n)||n>(size_t)INT_MAX)return o;
+ sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");if(r!=SQLITE_OK){o.status=failure(r);return o;}
+ r=prep(db,&q,"SELECT cursor FROM sync_meta WHERE id=1");if(r==SQLITE_OK)r=sqlite3_step(q);if(r!=SQLITE_ROW)goto bad;int64_t cur=sqlite3_column_int64(q,0);fin(q);q=0;
+ r=prep(db,&q,"SELECT d,seq FROM inbox WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);
+ if(r==SQLITE_ROW){const void*x=sqlite3_column_blob(q,0);int z=sqlite3_column_bytes(q,0);int same=x&&z==32&&!memcmp(x,d,32)&&sqlite3_column_int64(q,1)==seq;fin(q);ex(db,"ROLLBACK");o.status=same?ATTO_SQLITE_REPLAYED:ATTO_SQLITE_ID_COLLISION;return o;}fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ if(seq!=cur+1){ex(db,"ROLLBACK");o.status=ATTO_SQLITE_GAP;o.change_sequence=cur+1;return o;}
+ r=prep(db,&q,"INSERT INTO records VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=excluded.v,b=excluded.b WHERE excluded.v>records.v");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,v);if(r==SQLITE_OK)r=bb(q,3,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
+ r=prep(db,&q,"INSERT INTO inbox VALUES(?1,?2,?3,?4,?5)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bb(q,2,d,32);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,3,seq);if(r==SQLITE_OK)r=bt(q,4,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,5,v);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
+ r=prep(db,&q,"UPDATE sync_meta SET cursor=?1 WHERE id=1 AND cursor=?2");if(r==SQLITE_OK)r=sqlite3_bind_int64(q,1,seq);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,cur);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
+ if(ex(db,"COMMIT")!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=v;o.change_sequence=seq;return o;
+bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
+}
+
+/* Returned payloads and event strings are caller-owned and freed with the
+ * matching helper. An unacknowledged event remains available after restart. */
+static char *copy_text(const unsigned char *p) {
+    if (!p) return NULL;
+    size_t n = strlen((const char *)p);
+    char *out = malloc(n + 1);
+    if (out) memcpy(out, p, n + 1);
+    return out;
+}
+atto_sqlite_status atto_sqlite_get(atto_sqlite_store *store, const char *key,
+    int64_t *version_out, void **payload_out, size_t *payload_length_out) {
+    if (!store || !key || !*key || !version_out || !payload_out || !payload_length_out)
+        return ATTO_SQLITE_INVALID;
+    *payload_out = NULL;
+    *payload_length_out = 0;
+    sqlite3_stmt *stmt = NULL;
+    int rc = prep(store->db, &stmt, "SELECT v,b FROM records WHERE k=?1");
+    if (rc == SQLITE_OK) rc = bt(stmt, 1, key);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) { fin(stmt); return ATTO_SQLITE_NOT_FOUND; }
+    if (rc != SQLITE_ROW) { fin(stmt); return failure(rc); }
+    int bytes = sqlite3_column_bytes(stmt, 1);
+    const void *source = sqlite3_column_blob(stmt, 1);
+    void *copy = malloc(bytes > 0 ? (size_t)bytes : 1);
+    if (!copy) { fin(stmt); return ATTO_SQLITE_ERROR; }
+    if (bytes > 0) memcpy(copy, source, (size_t)bytes);
+    *version_out = sqlite3_column_int64(stmt, 0);
+    *payload_out = copy;
+    *payload_length_out = (size_t)bytes;
+    fin(stmt);
+    return ATTO_SQLITE_OK;
+}
+void atto_sqlite_free(void *value) { free(value); }
+
+atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *store,
+    atto_sqlite_outbox_event *event) {
+    if (!store || !event) return ATTO_SQLITE_INVALID;
+    memset(event, 0, sizeof(*event));
+    const char *sql =
+        "SELECT o.id,p.d,c.k,c.v,c.b FROM outbox o "
+        "JOIN ops p ON p.id=o.id JOIN changes c ON c.id=o.id "
+        "WHERE o.acked=0 ORDER BY c.seq LIMIT 1";
+    sqlite3_stmt *stmt = NULL;
+    int rc = prep(store->db, &stmt, sql);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) { fin(stmt); return ATTO_SQLITE_NOT_FOUND; }
+    if (rc != SQLITE_ROW) { fin(stmt); return failure(rc); }
+    const unsigned char *id = sqlite3_column_text(stmt, 0);
+    const void *digest = sqlite3_column_blob(stmt, 1);
+    int digest_length = sqlite3_column_bytes(stmt, 1);
+    const unsigned char *key = sqlite3_column_text(stmt, 2);
+    int payload_length = sqlite3_column_bytes(stmt, 4);
+    const void *payload = sqlite3_column_blob(stmt, 4);
+    if (!id || !key || !digest || digest_length != 32 || payload_length < 0) {
+        fin(stmt); return ATTO_SQLITE_ERROR;
+    }
+    event->operation_id = copy_text(id);
+    event->record_key = copy_text(key);
+    event->payload = malloc(payload_length > 0 ? (size_t)payload_length : 1);
+    if (!event->operation_id || !event->record_key || !event->payload) {
+        fin(stmt); atto_sqlite_free_outbox_event(event); return ATTO_SQLITE_ERROR;
+    }
+    memcpy(event->request_digest, digest, 32);
+    if (payload_length > 0) memcpy(event->payload, payload, (size_t)payload_length);
+    event->version = sqlite3_column_int64(stmt, 3);
+    event->payload_length = (size_t)payload_length;
+    fin(stmt);
+    return ATTO_SQLITE_OK;
+}
+void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *event) {
+    if (!event) return;
+    free(event->operation_id);
+    free(event->record_key);
+    free(event->payload);
+    memset(event, 0, sizeof(*event));
+}
