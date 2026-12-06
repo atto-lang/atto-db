@@ -20,12 +20,24 @@ ROWS = tuple(product(range(4), repeat=3))
 SCHEMAS = tuple(product(POLICIES, repeat=3))
 
 
+def valid_schema(schema):
+    return len(schema) == 3 and all(p in POLICIES for p in schema)
+
+
+def valid_row(row):
+    return len(row) == 3 and all(type(v) is int and v in range(4) for v in row)
+
+
 def accepts(schema, row):
+    if not valid_schema(schema) or not valid_row(row):
+        return False
     return all(value in policy for policy, value in zip(schema, row))
 
 
 def project(schema, row):
     """Return only explicit public field identities; never a whole source row."""
+    if not valid_schema(schema) or not valid_row(row):
+        return None
     output = tuple(ABSENT if policy == FORBIDDEN else value
                    for policy, value in zip(schema, row))
     if not accepts(schema, output):
@@ -35,6 +47,8 @@ def project(schema, row):
 
 
 def compatible(old, new):
+    if not valid_schema(old) or not valid_schema(new):
+        return False
     return all(a <= b for a, b in zip(old, new))
 
 
@@ -85,6 +99,20 @@ class DtoProjectionModel(unittest.TestCase):
         self.assertIsNone(project(old, (NULL, INT, TEXT)))
         self.assertEqual(((0, NULL),), project(nullable_required, (NULL, INT, TEXT)))
         self.assertFalse(accepts(old, (INT, TEXT, ABSENT)))
+
+    def test_malformed_shapes_fail_closed(self):
+        schema = (POLICIES[2], FORBIDDEN, FORBIDDEN)
+        row = (INT, ABSENT, ABSENT)
+        for bad in ((), (INT,), row + (TEXT,), (INT, 99, ABSENT),
+                    (INT, True, ABSENT)):
+            self.assertFalse(accepts(schema, bad))
+            self.assertIsNone(project(schema, bad))
+        for bad in ((), schema[:1], schema + (FORBIDDEN,),
+                    (frozenset(), FORBIDDEN, FORBIDDEN)):
+            self.assertFalse(accepts(bad, row))
+            self.assertIsNone(project(bad, row))
+            self.assertFalse(compatible(bad, schema))
+            self.assertFalse(compatible(schema, bad))
 
     def test_mutation_witnesses(self):
         # These counterexamples distinguish unsafe policy alternatives.
