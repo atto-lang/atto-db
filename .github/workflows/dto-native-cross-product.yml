@@ -5,6 +5,7 @@ on:
       - 'reference/dto_mp_*.c'
       - 'tests/dto_mp_cross_product_test.c'
       - 'formal/dto_mp_tag_admission.smt2'
+      - 'formal/dto_mp_machine_bounds.smt2'
       - '.github/workflows/dto-native-cross-product.yml'
 permissions:
   contents: read
@@ -25,7 +26,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain)"
           git rev-parse HEAD HEAD^{tree}
-          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c formal/dto_mp_tag_admission.smt2
+          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c formal/dto_mp_tag_admission.smt2 formal/dto_mp_machine_bounds.smt2
       - name: Native sanitizer matrix
         run: |
           set -eu
@@ -45,3 +46,13 @@ jobs:
           printf 'unsat\nunsat\nunsat\nsat\nsat\n' > /tmp/dto-smt-expected
           cat /tmp/dto-smt-actual
           cmp /tmp/dto-smt-expected /tmp/dto-smt-actual
+      - name: Machine-width cursor bounds proof
+        run: |
+          set -eu
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-machine-expected
+          sed -e 's/64-bit/32-bit/g' -e 's/BitVec 64/BitVec 32/g' -e 's/ 64)/ 32)/g' formal/dto_mp_machine_bounds.smt2 > /tmp/dto-machine-32.smt2
+          for model in formal/dto_mp_machine_bounds.smt2 /tmp/dto-machine-32.smt2; do
+            timeout 30 z3 -smt2 "$model" > /tmp/dto-machine-actual
+            cat /tmp/dto-machine-actual
+            cmp /tmp/dto-machine-expected /tmp/dto-machine-actual
+          done
