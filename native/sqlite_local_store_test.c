@@ -24,7 +24,13 @@ int main(void){
  assert(atto_sqlite_ack_outbox(s,"op1",b)==ATTO_SQLITE_ID_COLLISION);
  assert(atto_sqlite_ack_outbox(s,"op1",a)==ATTO_SQLITE_REPLAYED);
  int64_t c=-1;assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==0);
- atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
+ r=atto_sqlite_apply_remote(s,2,"r2",b,"remote",1,"x",2);assert(r.status==ATTO_SQLITE_GAP&&r.change_sequence==1);
+ r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_OK);
+ r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_REPLAYED);
+ r=atto_sqlite_apply_remote(s,1,"r1",b,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_ID_COLLISION);
+ atto_sqlite_close(s);assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==1);
+atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
  assert(atto_sqlite_install_snapshot(s,12,snap_rows,1)==ATTO_SQLITE_OK);
  assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==12);
  int64_t rv=0;void *rb=0;size_t rn=0;
@@ -34,12 +40,7 @@ int main(void){
  assert(read_version==1&&read_length==4&&memcmp(read_payload,"one",4)==0);atto_sqlite_free(read_payload);
  assert(atto_sqlite_install_snapshot(s,13,NULL,0)==ATTO_SQLITE_OK);
  assert(atto_sqlite_get_remote(s,"snap-doc",&rv,&rb,&rn)==ATTO_SQLITE_NOT_FOUND);
- r=atto_sqlite_apply_remote(s,2,"r2",b,"remote",1,"x",2);assert(r.status==ATTO_SQLITE_GAP&&r.change_sequence==1);
- r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_OK);
- r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_REPLAYED);
- r=atto_sqlite_apply_remote(s,1,"r1",b,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_ID_COLLISION);
- atto_sqlite_close(s);assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
- assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==13);
+
  r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED);
  atto_sqlite_close(s);unlink(p);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
 }
