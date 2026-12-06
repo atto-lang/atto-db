@@ -116,7 +116,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y z3
           timeout 30 z3 -smt2 formal/dto_preallocated_commit.smt2 > "$RUNNER_TEMP/dto-preallocated-z3"
-          printf 'unsat\\nunsat\\nunsat\\nsat\\nsat\\n' > "$RUNNER_TEMP/dto-preallocated-expected"
+          printf 'unsat\nunsat\nunsat\nsat\nsat\n' > "$RUNNER_TEMP/dto-preallocated-expected"
           cmp "$RUNNER_TEMP/dto-preallocated-expected" "$RUNNER_TEMP/dto-preallocated-z3"
       - name: Actual DTO owned-list MessagePack guests
         shell: bash
