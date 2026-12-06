@@ -40,9 +40,13 @@ run_case() {
 }
 count=0
 failed=0
+declare -A seen=()
 while IFS=$'\t' read -r name expected; do
     [[ "$name" =~ ^[a-z-]+$ && "$expected" =~ ^[0-9]+$ ]] || exit 2
+    [[ -z "${seen[$name]+present}" ]] || { echo "Duplicate fixture: $name" >&2; exit 2; }
+    seen[$name]=1
     src="$corpus/$name.atto"
+    [[ -f "$src" ]] || exit 2
     if actual="$(run_case "$src")" && [[ "$actual" == "$expected" ]]; then
         printf 'DTO_OPERATOR %s %s PASS %s\n' "$backend" "$name" "$actual"
     else
@@ -51,6 +55,11 @@ while IFS=$'\t' read -r name expected; do
     fi
     count=$((count+1))
 done < "$corpus/manifest.tsv"
-test "$count" -eq 10
+test "$count" -eq 12
+for src in "$corpus"/*.atto; do
+    name="${src##*/}"
+    name="${name%.atto}"
+    [[ -n "${seen[$name]+present}" ]] || { echo "Unlisted fixture: $name" >&2; exit 2; }
+done
 echo "DTO_OPERATOR_SUMMARY backend=$backend total=$count failed=$failed"
 test "$failed" -eq 0

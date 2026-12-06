@@ -8,3 +8,5 @@ mask-negative	42
 unsigned-shift	255
 unsigned-shift-mask	42
 signed-shift-mask	42
+arithmetic-byte	42
+arithmetic-next-byte	255

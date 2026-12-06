@@ -5,6 +5,7 @@ on:
       - 'tests/guest/parity/dto-operators/**'
       - 'ci/verify-dto-operators.sh'
       - 'formal/dto_byte_shift_equivalence.smt2'
+      - 'formal/dto_byte_arithmetic.smt2'
       - '.github/workflows/dto-native-operators.yml'
 permissions:
   contents: read
@@ -77,3 +78,7 @@ jobs:
           printf 'unsat\nunsat\nsat\nsat\n' > /tmp/expected
           cat /tmp/actual
           cmp /tmp/expected /tmp/actual
+          timeout 30 z3 -smt2 formal/dto_byte_arithmetic.smt2 > /tmp/arithmetic-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\n' > /tmp/arithmetic-expected
+          cat /tmp/arithmetic-actual
+          cmp /tmp/arithmetic-expected /tmp/arithmetic-actual
