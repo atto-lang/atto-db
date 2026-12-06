@@ -13,6 +13,12 @@ typedef struct {
   void *payload;
   size_t payload_length;
 } atto_sqlite_outbox_event;
+typedef struct {
+  const char *record_key;
+  int64_t version;
+  const void *payload;
+  size_t payload_length;
+} atto_sqlite_snapshot_row;
 atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
 void atto_sqlite_close(atto_sqlite_store *);
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
@@ -20,7 +26,9 @@ atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,vo
 void atto_sqlite_free(void *);
 atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *,atto_sqlite_outbox_event *);
 void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *);
-atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store *,const char *);
+atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store *,const char *,const uint8_t[32]);
+atto_sqlite_status atto_sqlite_install_snapshot(atto_sqlite_store *,int64_t,const atto_sqlite_snapshot_row *,size_t);
+atto_sqlite_status atto_sqlite_get_remote(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
 atto_sqlite_status atto_sqlite_get_remote_cursor(atto_sqlite_store *,int64_t *);
 atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store *,int64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 #endif
