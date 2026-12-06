@@ -24,6 +24,9 @@ jobs:
           - backend: cranelift
             repo: atto-source.cranelift
             sha: 192a1f9a42d99b693a4edb82f6064b2d60db0874
+          - backend: cranelift
+            repo: atto-source.cranelift
+            sha: 692070f5b2d46bfce68d3493b45c2ec735a20a52
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
