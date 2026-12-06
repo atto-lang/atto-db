@@ -1,0 +1,5 @@
+# Multiple row loans and cancellation reference
+
+Separate permission to start a read (held lease) from the pin protecting an already-started read. Cancellation closes admission and revokes held leases, but does not remove outstanding pins. Drain waits for each completion before reclaiming storage. Reopen increments the generation; each loan has a fresh serial within a generation. Generation and serial exhaustion refuse admission rather than wrap.
+
+The finite model explores two owners, two generations and three lease incarnations per generation, including three simultaneously pinned reads. A pin is one abstract read per lease; no unbounded counters, memory ordering, I/O driver integration or scheduler fairness are claimed. SMT checks local atomic transition obligations and weakened-guard SAT controls, not implementation refinement or liveness. A real driver must prove atomic publication, exactly-once completion, cancellation/close ordering, storage lifetime and actor ownership in its implementation. Existing single-loan model remains unchanged.

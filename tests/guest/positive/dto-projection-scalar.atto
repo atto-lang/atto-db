@@ -1,0 +1,111 @@
+// Candidate scalar refinement fixture; not an ORM or DTO compiler test.
+// expect-exit: 42
+// ABSENT=0, NULL=1, INT=2, TEXT=3. -1 denotes refusal.
+fnc accepts(int policy, int value): bool {
+  if policy eq 0 then return value eq 0; fi
+  if policy eq 1 then return (value eq 0) || (value eq 2); fi
+  if policy eq 2 then return value eq 2; fi
+  if policy eq 3 then return (value eq 0) || (value eq 1) || (value eq 2); fi
+  if policy eq 4 then return (value eq 1) || (value eq 2); fi
+  if policy eq 5 then return (value eq 0) || (value eq 3); fi
+  if policy eq 6 then return value eq 3; fi
+  return false;
+}
+fnc project(int policy, int value): int {
+  if (value < 0) || (value > 3) then return -1; fi
+  if policy eq 0 then return 0; fi
+  if accepts(policy, value) then return value; fi
+  return -1;
+}
+fnc compatible(int old_policy, int new_policy): bool {
+  if (old_policy < 0) || (old_policy > 6) || (new_policy < 0) || (new_policy > 6) then return false; fi
+  if accepts(old_policy, 0) && (accepts(new_policy, 0) eq false) then return false; fi
+  if accepts(old_policy, 1) && (accepts(new_policy, 1) eq false) then return false; fi
+  if accepts(old_policy, 2) && (accepts(new_policy, 2) eq false) then return false; fi
+  if accepts(old_policy, 3) && (accepts(new_policy, 3) eq false) then return false; fi
+  return true;
+}
+pub fnc main(): int {
+  if (project(0, 0) eq 0) eq false then return 1; fi
+  if (project(0, 1) eq 0) eq false then return 1; fi
+  if (project(0, 2) eq 0) eq false then return 1; fi
+  if (project(0, 3) eq 0) eq false then return 1; fi
+  if (project(1, 0) eq 0) eq false then return 1; fi
+  if (project(1, 1) eq -1) eq false then return 1; fi
+  if (project(1, 2) eq 2) eq false then return 1; fi
+  if (project(1, 3) eq -1) eq false then return 1; fi
+  if (project(2, 0) eq -1) eq false then return 1; fi
+  if (project(2, 1) eq -1) eq false then return 1; fi
+  if (project(2, 2) eq 2) eq false then return 1; fi
+  if (project(2, 3) eq -1) eq false then return 1; fi
+  if (project(3, 0) eq 0) eq false then return 1; fi
+  if (project(3, 1) eq 1) eq false then return 1; fi
+  if (project(3, 2) eq 2) eq false then return 1; fi
+  if (project(3, 3) eq -1) eq false then return 1; fi
+  if (project(4, 0) eq -1) eq false then return 1; fi
+  if (project(4, 1) eq 1) eq false then return 1; fi
+  if (project(4, 2) eq 2) eq false then return 1; fi
+  if (project(4, 3) eq -1) eq false then return 1; fi
+  if (project(5, 0) eq 0) eq false then return 1; fi
+  if (project(5, 1) eq -1) eq false then return 1; fi
+  if (project(5, 2) eq -1) eq false then return 1; fi
+  if (project(5, 3) eq 3) eq false then return 1; fi
+  if (project(6, 0) eq -1) eq false then return 1; fi
+  if (project(6, 1) eq -1) eq false then return 1; fi
+  if (project(6, 2) eq -1) eq false then return 1; fi
+  if (project(6, 3) eq 3) eq false then return 1; fi
+  if (compatible(0, 0) eq true) eq false then return 2; fi
+  if (compatible(0, 1) eq true) eq false then return 2; fi
+  if (compatible(0, 2) eq false) eq false then return 2; fi
+  if (compatible(0, 3) eq true) eq false then return 2; fi
+  if (compatible(0, 4) eq false) eq false then return 2; fi
+  if (compatible(0, 5) eq true) eq false then return 2; fi
+  if (compatible(0, 6) eq false) eq false then return 2; fi
+  if (compatible(1, 0) eq false) eq false then return 2; fi
+  if (compatible(1, 1) eq true) eq false then return 2; fi
+  if (compatible(1, 2) eq false) eq false then return 2; fi
+  if (compatible(1, 3) eq true) eq false then return 2; fi
+  if (compatible(1, 4) eq false) eq false then return 2; fi
+  if (compatible(1, 5) eq false) eq false then return 2; fi
+  if (compatible(1, 6) eq false) eq false then return 2; fi
+  if (compatible(2, 0) eq false) eq false then return 2; fi
+  if (compatible(2, 1) eq true) eq false then return 2; fi
+  if (compatible(2, 2) eq true) eq false then return 2; fi
+  if (compatible(2, 3) eq true) eq false then return 2; fi
+  if (compatible(2, 4) eq true) eq false then return 2; fi
+  if (compatible(2, 5) eq false) eq false then return 2; fi
+  if (compatible(2, 6) eq false) eq false then return 2; fi
+  if (compatible(3, 0) eq false) eq false then return 2; fi
+  if (compatible(3, 1) eq false) eq false then return 2; fi
+  if (compatible(3, 2) eq false) eq false then return 2; fi
+  if (compatible(3, 3) eq true) eq false then return 2; fi
+  if (compatible(3, 4) eq false) eq false then return 2; fi
+  if (compatible(3, 5) eq false) eq false then return 2; fi
+  if (compatible(3, 6) eq false) eq false then return 2; fi
+  if (compatible(4, 0) eq false) eq false then return 2; fi
+  if (compatible(4, 1) eq false) eq false then return 2; fi
+  if (compatible(4, 2) eq false) eq false then return 2; fi
+  if (compatible(4, 3) eq true) eq false then return 2; fi
+  if (compatible(4, 4) eq true) eq false then return 2; fi
+  if (compatible(4, 5) eq false) eq false then return 2; fi
+  if (compatible(4, 6) eq false) eq false then return 2; fi
+  if (compatible(5, 0) eq false) eq false then return 2; fi
+  if (compatible(5, 1) eq false) eq false then return 2; fi
+  if (compatible(5, 2) eq false) eq false then return 2; fi
+  if (compatible(5, 3) eq false) eq false then return 2; fi
+  if (compatible(5, 4) eq false) eq false then return 2; fi
+  if (compatible(5, 5) eq true) eq false then return 2; fi
+  if (compatible(5, 6) eq false) eq false then return 2; fi
+  if (compatible(6, 0) eq false) eq false then return 2; fi
+  if (compatible(6, 1) eq false) eq false then return 2; fi
+  if (compatible(6, 2) eq false) eq false then return 2; fi
+  if (compatible(6, 3) eq false) eq false then return 2; fi
+  if (compatible(6, 4) eq false) eq false then return 2; fi
+  if (compatible(6, 5) eq true) eq false then return 2; fi
+  if (compatible(6, 6) eq true) eq false then return 2; fi
+  if (project(0, 4) eq -1) eq false then return 3; fi
+  if (project(7, 2) eq -1) eq false then return 3; fi
+  if compatible(-1, 0) then return 3; fi
+  if compatible(0, 7) then return 3; fi
+  return 42;
+}

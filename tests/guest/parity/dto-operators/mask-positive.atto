@@ -1,0 +1,2 @@
+fnc byte_value(int n): int { return n & 255; }
+pub fnc main(): int { return byte_value(298); }

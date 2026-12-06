@@ -1,0 +1,2 @@
+fnc choose(int n): int { if (n eq 1) then return 42; fi return 7; }
+pub fnc main(): int { return choose(1); }

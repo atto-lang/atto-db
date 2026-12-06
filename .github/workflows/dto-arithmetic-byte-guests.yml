@@ -1,0 +1,87 @@
+name: DTO canonical arithmetic byte guests
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_wire_*guests.py'
+      - 'fixtures/dto-wire-v1.tsv'
+      - 'ci/verify-dto-operators.sh'
+      - 'formal/dto_byte_arithmetic*.smt2'
+      - '.github/workflows/dto-arithmetic-byte-guests.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            repo: atto-source.llvm
+            sha: 084b973c1ae6af202a591ea8a08f702fb6353159
+          - backend: forge
+            repo: atto-source.forge
+            sha: 70542c104d8685c0ff2ecd3dcd7d84e6d16f1e7e
+          - backend: cranelift
+            repo: atto-source.cranelift
+            sha: b87d0843bef33191f4a44d5deb387e9940ca699b
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Fetch immutable public compiler and build
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          BACKEND: ${{ matrix.backend }}
+          COMPILER_REPO: ${{ matrix.repo }}
+          COMPILER_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD HEAD^{tree}
+          d="$RUNNER_TEMP/compiler"
+          git init "$d"
+          git -C "$d" fetch --no-tags --depth=1 "https://github.com/atto-lang/$COMPILER_REPO.git" "$COMPILER_SHA"
+          git -C "$d" checkout --detach FETCH_HEAD
+          test "$(git -C "$d" rev-parse HEAD)" = "$COMPILER_SHA"
+          git -C "$d" rev-parse HEAD HEAD^{tree}
+          cd "$d"
+          case "$BACKEND" in
+            llvm) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF; cmake --build build --target oreslang-llvmc --parallel 2;;
+            forge) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release; cmake --build build --target oresforge --parallel 2;;
+            cranelift) cargo build --locked --bin orescranelift;;
+          esac
+      - name: Generate and execute every arithmetic byte guest
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          python3 reference/dto_wire_byte_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/bitwise"
+          python3 reference/dto_wire_arithmetic_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/arithmetic"
+          cmp "$RUNNER_TEMP/bitwise/manifest.tsv" "$RUNNER_TEMP/arithmetic/manifest.tsv"
+          bash ci/verify-dto-operators.sh "$BACKEND" "$RUNNER_TEMP/compiler" "$RUNNER_TEMP/arithmetic" arithmetic
+  composition-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Prove one step then all eight byte positions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          timeout 30 z3 -smt2 formal/dto_byte_arithmetic.smt2 > /tmp/step-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\n' > /tmp/step-expected
+          cmp /tmp/step-expected /tmp/step-actual
+          timeout 30 z3 -smt2 formal/dto_byte_arithmetic_composition.smt2 > /tmp/comp-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\n' > /tmp/comp-expected
+          cat /tmp/step-actual /tmp/comp-actual
+          cmp /tmp/comp-expected /tmp/comp-actual

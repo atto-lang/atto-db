@@ -1,0 +1,61 @@
+name: DTO native cross-product and integer admission proof
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_mp_*.c'
+      - 'tests/dto_mp_cross_product_test.c'
+      - 'tests/dto_mp_refinement_harness.c'
+      - 'formal/dto_mp_tag_admission.smt2'
+      - 'formal/dto_mp_machine_bounds.smt2'
+      - '.github/workflows/dto-native-cross-product.yml'
+permissions:
+  contents: read
+jobs:
+  cross-product:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Bind exact checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD HEAD^{tree}
+          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c tests/dto_mp_refinement_harness.c formal/dto_mp_tag_admission.smt2 formal/dto_mp_machine_bounds.smt2
+      - name: Native sanitizer matrix
+        run: |
+          set -eu
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c -o /tmp/dto-cross-product
+              /tmp/dto-cross-product
+              "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_refinement_harness.c -o /tmp/dto-refinement
+              /tmp/dto-refinement
+            done
+          done
+      - name: Exact SMT receipt
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30 z3 -smt2 formal/dto_mp_tag_admission.smt2 > /tmp/dto-smt-actual
+          printf 'unsat\nunsat\nunsat\nsat\nsat\n' > /tmp/dto-smt-expected
+          cat /tmp/dto-smt-actual
+          cmp /tmp/dto-smt-expected /tmp/dto-smt-actual
+      - name: Machine-width cursor bounds proof
+        run: |
+          set -eu
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-machine-expected
+          sed -e 's/64-bit/32-bit/g' -e 's/BitVec 64/BitVec 32/g' -e 's/ 64)/ 32)/g' formal/dto_mp_machine_bounds.smt2 > /tmp/dto-machine-32.smt2
+          for model in formal/dto_mp_machine_bounds.smt2 /tmp/dto-machine-32.smt2; do
+            timeout 30 z3 -smt2 "$model" > /tmp/dto-machine-actual
+            cat /tmp/dto-machine-actual
+            cmp /tmp/dto-machine-expected /tmp/dto-machine-actual
+          done

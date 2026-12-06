@@ -1,0 +1,2 @@
+# Scalar integer tag guest oracle
+Generate 24 original guest programs and 48 single-assertion mutation controls from the committed 12 two-field MessagePack vectors. The guest computes the selected canonical integer class and encoded width; expected values come from the literal golden byte sequence. This tests actual compiler arithmetic/control flow for the boundary values, including signed minimum and maximum. It does not emit or parse bytes, prove native codec execution, or replace the source-local serialization admission gate. A rejected guest or skipped job is not a pass.
