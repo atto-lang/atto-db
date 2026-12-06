@@ -16,8 +16,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Bounded model and negative controls
+      - name: Bounded SQLite settlement model and negative controls
         run: node reference/sqlite-settlement-model.mjs
+      - name: Bounded local-first replication model and mutation controls
+        run: node reference/sqlite-replication-model.mjs
       - name: Native host smoke tests (not guest or power-loss evidence)
         shell: bash
         run: |
