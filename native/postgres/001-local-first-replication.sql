@@ -1,0 +1,154 @@
+-- PostgreSQL 17+ reference receiver for Atto local-first replication v1.
+-- Apply each call inside the caller's transaction. The function does not COMMIT.
+CREATE SCHEMA IF NOT EXISTS atto_sync;
+
+CREATE TABLE IF NOT EXISTS atto_sync.tenant_streams (
+  tenant_id uuid PRIMARY KEY,
+  high_water_mark bigint NOT NULL DEFAULT 0 CHECK (high_water_mark >= 0)
+);
+CREATE TABLE IF NOT EXISTS atto_sync.records (
+  tenant_id uuid NOT NULL,
+  record_key text NOT NULL,
+  revision bigint NOT NULL CHECK (revision > 0),
+  payload bytea NOT NULL,
+  PRIMARY KEY (tenant_id, record_key)
+);
+CREATE TABLE IF NOT EXISTS atto_sync.operations (
+  tenant_id uuid NOT NULL,
+  operation_id uuid NOT NULL,
+  request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
+  result_revision bigint NOT NULL CHECK (result_revision > 0),
+  result_sequence bigint NOT NULL CHECK (result_sequence > 0),
+  PRIMARY KEY (tenant_id, operation_id),
+  UNIQUE (tenant_id, result_sequence)
+);
+CREATE TABLE IF NOT EXISTS atto_sync.changes (
+  tenant_id uuid NOT NULL,
+  sequence bigint NOT NULL CHECK (sequence > 0),
+  operation_id uuid NOT NULL,
+  record_key text NOT NULL,
+  revision bigint NOT NULL CHECK (revision > 0),
+  payload bytea NOT NULL,
+  PRIMARY KEY (tenant_id, sequence),
+  UNIQUE (tenant_id, operation_id),
+  FOREIGN KEY (tenant_id, operation_id)
+    REFERENCES atto_sync.operations(tenant_id, operation_id)
+);
+
+CREATE OR REPLACE FUNCTION atto_sync.apply_mutation(
+  p_tenant_id uuid,
+  p_operation_id uuid,
+  p_request_digest bytea,
+  p_record_key text,
+  p_expected_revision bigint,
+  p_payload bytea
+)
+RETURNS TABLE(status text, revision bigint, sequence bigint)
+LANGUAGE plpgsql
+AS $function$
+DECLARE
+  v_digest bytea;
+  v_revision bigint;
+  v_sequence bigint;
+  v_current_revision bigint := 0;
+BEGIN
+  IF p_tenant_id IS NULL OR p_operation_id IS NULL OR p_record_key IS NULL
+     OR p_record_key = '' OR p_expected_revision < 0
+     OR p_request_digest IS NULL OR octet_length(p_request_digest) <> 32
+     OR p_payload IS NULL THEN
+    RAISE EXCEPTION 'invalid Atto sync mutation' USING ERRCODE = '22023';
+  END IF;
+
+  -- A tenant stream row serializes allocation of ordered change sequence.
+  INSERT INTO atto_sync.tenant_streams(tenant_id, high_water_mark)
+  VALUES (p_tenant_id, 0)
+  ON CONFLICT (tenant_id) DO NOTHING;
+  PERFORM 1 FROM atto_sync.tenant_streams
+   WHERE tenant_id = p_tenant_id FOR UPDATE;
+
+  SELECT o.request_digest, o.result_revision, o.result_sequence
+    INTO v_digest, v_revision, v_sequence
+    FROM atto_sync.operations o
+   WHERE o.tenant_id = p_tenant_id AND o.operation_id = p_operation_id;
+
+  IF FOUND THEN
+    IF v_digest = p_request_digest THEN
+      RETURN QUERY SELECT 'duplicate'::text, v_revision, v_sequence;
+    ELSE
+      RETURN QUERY SELECT 'id_collision'::text, NULL::bigint, NULL::bigint;
+    END IF;
+    RETURN;
+  END IF;
+
+  SELECT r.revision INTO v_current_revision
+    FROM atto_sync.records r
+   WHERE r.tenant_id = p_tenant_id AND r.record_key = p_record_key
+   FOR UPDATE;
+  v_current_revision := COALESCE(v_current_revision, 0);
+
+  IF v_current_revision <> p_expected_revision THEN
+    RETURN QUERY SELECT 'conflict'::text, v_current_revision, NULL::bigint;
+    RETURN;
+  END IF;
+
+  v_revision := v_current_revision + 1;
+  UPDATE atto_sync.records
+     SET revision = v_revision, payload = p_payload
+   WHERE tenant_id = p_tenant_id AND record_key = p_record_key;
+  IF NOT FOUND THEN
+    INSERT INTO atto_sync.records(tenant_id, record_key, revision, payload)
+    VALUES (p_tenant_id, p_record_key, v_revision, p_payload);
+  END IF;
+
+  UPDATE atto_sync.tenant_streams
+     SET high_water_mark = high_water_mark + 1
+   WHERE tenant_id = p_tenant_id
+   RETURNING high_water_mark INTO v_sequence;
+
+  INSERT INTO atto_sync.operations(
+    tenant_id, operation_id, request_digest, result_revision, result_sequence
+  ) VALUES (
+    p_tenant_id, p_operation_id, p_request_digest, v_revision, v_sequence
+  );
+  INSERT INTO atto_sync.changes(
+    tenant_id, sequence, operation_id, record_key, revision, payload
+  ) VALUES (
+    p_tenant_id, v_sequence, p_operation_id, p_record_key, v_revision, p_payload
+  );
+
+  RETURN QUERY SELECT 'applied'::text, v_revision, v_sequence;
+END;
+$function$;
+
+-- A pull cursor older than the retained stream must trigger a snapshot.
+CREATE OR REPLACE FUNCTION atto_sync.read_changes(
+  p_tenant_id uuid,
+  p_after_sequence bigint,
+  p_limit integer DEFAULT 256
+)
+RETURNS TABLE(sequence bigint, operation_id uuid, record_key text, revision bigint, payload bytea)
+LANGUAGE plpgsql
+STABLE
+AS $function$
+DECLARE
+  v_hwm bigint;
+BEGIN
+  IF p_after_sequence < 0 OR p_limit < 1 OR p_limit > 4096 THEN
+    RAISE EXCEPTION 'invalid Atto sync cursor/page limit' USING ERRCODE = '22023';
+  END IF;
+  SELECT high_water_mark INTO v_hwm
+    FROM atto_sync.tenant_streams WHERE tenant_id = p_tenant_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  IF p_after_sequence > v_hwm THEN
+    RAISE EXCEPTION 'cursor is ahead of tenant stream' USING ERRCODE = '22023';
+  END IF;
+  RETURN QUERY
+  SELECT c.sequence, c.operation_id, c.record_key, c.revision, c.payload
+    FROM atto_sync.changes c
+   WHERE c.tenant_id = p_tenant_id AND c.sequence > p_after_sequence
+   ORDER BY c.sequence
+   LIMIT p_limit;
+END;
+$function$;
