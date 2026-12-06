@@ -23,7 +23,8 @@ jobs:
             sha: 70542c104d8685c0ff2ecd3dcd7d84e6d16f1e7e
           - backend: cranelift
             repo: atto-source.cranelift
-            sha: b87d0843bef33191f4a44d5deb387e9940ca699b
+            sha: 09e2c73f1a837078818e89eae661cb5e400fa0aa
+            tree: 08efdc473e4a6c44147dee0bded4487dfa6d4041
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -37,6 +38,7 @@ jobs:
           BACKEND: ${{ matrix.backend }}
           COMPILER_REPO: ${{ matrix.repo }}
           COMPILER_SHA: ${{ matrix.sha }}
+          COMPILER_TREE: ${{ matrix.tree }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -46,6 +48,7 @@ jobs:
           git -C "$d" fetch --no-tags --depth=1 "https://github.com/atto-lang/$COMPILER_REPO.git" "$COMPILER_SHA"
           git -C "$d" checkout --detach FETCH_HEAD
           test "$(git -C "$d" rev-parse HEAD)" = "$COMPILER_SHA"
+          test "$(git -C "$d" rev-parse 'HEAD^{tree}')" = "$COMPILER_TREE"
           git -C "$d" rev-parse HEAD HEAD^{tree}
           cd "$d"
           case "$BACKEND" in
