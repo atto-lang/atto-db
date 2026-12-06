@@ -31,8 +31,17 @@ int main(int argc,char **argv) {
         struct dto_row out={0,0};
         assert(dto_mp_read(raw,len,&out));
         assert(out.account_id==strtoimax(a,NULL,10)&&out.balance==strtoimax(b,NULL,10));
-        for(size_t i=0;i<len;++i) {assert(!check(raw,i));++truncations;}
+        for(size_t i=0;i<len;++i) {
+            uint8_t *short_input=malloc(i ? i : 1);
+            assert(short_input);
+            memcpy(short_input,raw,i);
+            assert(!check(short_input,i));
+            free(short_input);
+            ++truncations;
+        }
         raw[len]=0;assert(!check(raw,len+1));
+        uint8_t *exact=malloc(len);assert(exact);memcpy(exact,raw,len);
+        assert(check(exact,len));free(exact);
         for(size_t i=0;i<len;++i) {
             uint8_t old=raw[i];
             for(unsigned v=0;v<256;++v) {
@@ -49,5 +58,5 @@ int main(int argc,char **argv) {
     assert(accepted+refused==mutations&&accepted&&refused);
     assert(!check(NULL,22));
     assert(!dto_mp_read((const uint8_t *)"",0,NULL));
-    printf("DTO_DECODER_HOST_PASS vectors=%zu mutations=%zu accepted=%zu refused=%zu truncations=%zu\n",vectors,mutations,accepted,refused,truncations);
+    printf("DTO_DECODER_PHYSICAL_HOST_PASS vectors=%zu mutations=%zu accepted=%zu refused=%zu truncations=%zu\n",vectors,mutations,accepted,refused,truncations);
 }
