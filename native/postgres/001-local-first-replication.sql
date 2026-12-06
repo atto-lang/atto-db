@@ -43,7 +43,7 @@ CREATE OR REPLACE FUNCTION atto_sync.apply_mutation(
   p_expected_revision bigint,
   p_payload bytea
 )
-RETURNS TABLE(status text, revision bigint, sequence bigint)
+RETURNS TABLE(status text, revision bigint, change_sequence bigint)
 LANGUAGE plpgsql
 AS $function$
 DECLARE
@@ -126,7 +126,7 @@ CREATE OR REPLACE FUNCTION atto_sync.read_changes(
   p_after_sequence bigint,
   p_limit integer DEFAULT 256
 )
-RETURNS TABLE(sequence bigint, operation_id uuid, record_key text, revision bigint, payload bytea)
+RETURNS TABLE(sequence_no bigint, operation_id uuid, record_key text, revision bigint, payload bytea)
 LANGUAGE plpgsql
 STABLE
 AS $function$
