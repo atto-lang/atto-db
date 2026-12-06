@@ -105,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sh ci/verify-dto-preallocated-guest.sh
+          bash ci/verify-dto-preallocated-guest.sh
           sha256sum -c "$RUNNER_TEMP/wal-compiler/compiler.sha256" >/dev/null
           test "$(git rev-parse HEAD)" = "$DB_EXPECTED_COMMIT"
           test "$(git rev-parse 'HEAD^{tree}')" = "$DB_EXPECTED_TREE"

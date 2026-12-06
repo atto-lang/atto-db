@@ -59,7 +59,20 @@ while IFS=$'\t' read -r name expected; do
     seen[$name]=1
     src="$corpus/$name"
     [[ -f "$src" ]] || exit 2
-    if actual="$(run_case "$src")" && [[ "$actual" == "$expected" ]]; then
+    if [[ "$backend" == cranelift && "$mode" == diagnostic && "$name" =~ ^(arithmetic-byte|arithmetic-next-byte|named-rem|named-mod)\\.atto$ ]]; then
+        # These helper-call arithmetic forms are outside Cranelift's restricted
+        # helper frontend. The same arithmetic primitives are separately
+        # qualified with main-only 84-case guests; keep this lane fail-closed.
+        if "$compiler/target/debug/orescranelift" run "$src" > "$tmp/rejected-out" 2> "$tmp/rejected-err"; then
+            echo "$label $backend $name FAIL unexpected admission"
+            failed=$((failed+1))
+        elif [[ ! -s "$tmp/rejected-out" ]] && grep -Eq 'unexpected token|E_UNIT_PROFILE' "$tmp/rejected-err"; then
+            printf '%s %s %s DENY_PASS (restricted helper grammar)\n' "$label" "$backend" "$name"
+        else
+            printf '%s %s %s FAIL malformed rejection\n' "$label" "$backend" "$name"
+            failed=$((failed+1))
+        fi
+    elif actual="$(run_case "$src")" && [[ "$actual" == "$expected" ]]; then
         printf '%s %s %s PASS %s\n' "$label" "$backend" "$name" "$actual"
     else
         printf '%s %s %s FAIL expected=%s actual=%q\n' "$label" "$backend" "$name" "$expected" "${actual:-}"
