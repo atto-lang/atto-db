@@ -4,6 +4,7 @@ on:
     paths:
       - 'reference/dto_mp_*.c'
       - 'tests/dto_mp_cross_product_test.c'
+      - 'tests/dto_mp_refinement_harness.c'
       - 'formal/dto_mp_tag_admission.smt2'
       - 'formal/dto_mp_machine_bounds.smt2'
       - '.github/workflows/dto-native-cross-product.yml'
@@ -26,7 +27,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain)"
           git rev-parse HEAD HEAD^{tree}
-          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c formal/dto_mp_tag_admission.smt2 formal/dto_mp_machine_bounds.smt2
+          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c tests/dto_mp_refinement_harness.c formal/dto_mp_tag_admission.smt2 formal/dto_mp_machine_bounds.smt2
       - name: Native sanitizer matrix
         run: |
           set -eu
@@ -34,6 +35,8 @@ jobs:
             for opt in 0 2; do
               "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c -o /tmp/dto-cross-product
               /tmp/dto-cross-product
+              "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_refinement_harness.c -o /tmp/dto-refinement
+              /tmp/dto-refinement
             done
           done
       - name: Exact SMT receipt
