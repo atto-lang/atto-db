@@ -66,3 +66,80 @@ atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store*s,int64_t seq,cons
  if(ex(db,"COMMIT")!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=v;o.change_sequence=seq;return o;
 bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
 }
+
+/* Returned payloads and event strings are caller-owned and freed with the
+ * matching helper. An unacknowledged event remains available after restart. */
+static char *copy_text(const unsigned char *p) {
+    if (!p) return NULL;
+    size_t n = strlen((const char *)p);
+    char *out = malloc(n + 1);
+    if (out) memcpy(out, p, n + 1);
+    return out;
+}
+atto_sqlite_status atto_sqlite_get(atto_sqlite_store *store, const char *key,
+    int64_t *version_out, void **payload_out, size_t *payload_length_out) {
+    if (!store || !key || !*key || !version_out || !payload_out || !payload_length_out)
+        return ATTO_SQLITE_INVALID;
+    *payload_out = NULL;
+    *payload_length_out = 0;
+    sqlite3_stmt *stmt = NULL;
+    int rc = prep(store->db, &stmt, "SELECT v,b FROM records WHERE k=?1");
+    if (rc == SQLITE_OK) rc = bt(stmt, 1, key);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) { fin(stmt); return ATTO_SQLITE_NOT_FOUND; }
+    if (rc != SQLITE_ROW) { fin(stmt); return failure(rc); }
+    int bytes = sqlite3_column_bytes(stmt, 1);
+    const void *source = sqlite3_column_blob(stmt, 1);
+    void *copy = malloc(bytes > 0 ? (size_t)bytes : 1);
+    if (!copy) { fin(stmt); return ATTO_SQLITE_ERROR; }
+    if (bytes > 0) memcpy(copy, source, (size_t)bytes);
+    *version_out = sqlite3_column_int64(stmt, 0);
+    *payload_out = copy;
+    *payload_length_out = (size_t)bytes;
+    fin(stmt);
+    return ATTO_SQLITE_OK;
+}
+void atto_sqlite_free(void *value) { free(value); }
+
+atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *store,
+    atto_sqlite_outbox_event *event) {
+    if (!store || !event) return ATTO_SQLITE_INVALID;
+    memset(event, 0, sizeof(*event));
+    const char *sql =
+        "SELECT o.id,p.d,c.k,c.v,c.b FROM outbox o "
+        "JOIN ops p ON p.id=o.id JOIN changes c ON c.id=o.id "
+        "WHERE o.acked=0 ORDER BY c.seq LIMIT 1";
+    sqlite3_stmt *stmt = NULL;
+    int rc = prep(store->db, &stmt, sql);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) { fin(stmt); return ATTO_SQLITE_NOT_FOUND; }
+    if (rc != SQLITE_ROW) { fin(stmt); return failure(rc); }
+    const unsigned char *id = sqlite3_column_text(stmt, 0);
+    const void *digest = sqlite3_column_blob(stmt, 1);
+    int digest_length = sqlite3_column_bytes(stmt, 1);
+    const unsigned char *key = sqlite3_column_text(stmt, 2);
+    int payload_length = sqlite3_column_bytes(stmt, 4);
+    const void *payload = sqlite3_column_blob(stmt, 4);
+    if (!id || !key || !digest || digest_length != 32 || payload_length < 0) {
+        fin(stmt); return ATTO_SQLITE_ERROR;
+    }
+    event->operation_id = copy_text(id);
+    event->record_key = copy_text(key);
+    event->payload = malloc(payload_length > 0 ? (size_t)payload_length : 1);
+    if (!event->operation_id || !event->record_key || !event->payload) {
+        fin(stmt); atto_sqlite_free_outbox_event(event); return ATTO_SQLITE_ERROR;
+    }
+    memcpy(event->request_digest, digest, 32);
+    if (payload_length > 0) memcpy(event->payload, payload, (size_t)payload_length);
+    event->version = sqlite3_column_int64(stmt, 3);
+    event->payload_length = (size_t)payload_length;
+    fin(stmt);
+    return ATTO_SQLITE_OK;
+}
+void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *event) {
+    if (!event) return;
+    free(event->operation_id);
+    free(event->record_key);
+    free(event->payload);
+    memset(event, 0, sizeof(*event));
+}
