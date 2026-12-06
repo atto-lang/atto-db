@@ -16,6 +16,7 @@ static const char *ddl=
 "CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE REFERENCES ops(id),k TEXT NOT NULL,v INTEGER NOT NULL,b BLOB NOT NULL);"
 "CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY REFERENCES ops(id),acked INTEGER NOT NULL DEFAULT 0 CHECK(acked IN(0,1)));"
 "CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),seq INTEGER NOT NULL UNIQUE,k TEXT NOT NULL,v INTEGER NOT NULL);"
+"CREATE TABLE IF NOT EXISTS remote_records(k TEXT PRIMARY KEY,v INTEGER NOT NULL CHECK(v>0),b BLOB NOT NULL);"
 "CREATE TABLE IF NOT EXISTS sync_meta(id INTEGER PRIMARY KEY CHECK(id=1),cursor INTEGER NOT NULL CHECK(cursor>=0));"
 "INSERT OR IGNORE INTO sync_meta VALUES(1,0);";
 atto_sqlite_status atto_sqlite_open(const char*p,atto_sqlite_store**o){
@@ -50,16 +51,76 @@ atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8
  if(ex(db,"COMMIT")!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=next;return o;
 bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
 }
-atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store*s,const char*id){
- if(!s||!id||!*id) return ATTO_SQLITE_INVALID;
+atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store*s,const char*id,const uint8_t digest[32]){
+ if(!s||!id||!*id||!digest) return ATTO_SQLITE_INVALID;
  sqlite3_stmt*q=0;
- int r=prep(s->db,&q,"UPDATE outbox SET acked=1 WHERE id=?1");
+ int r=prep(s->db,&q,"SELECT d,acked FROM ops JOIN outbox USING(id) WHERE id=?1");
  if(r==SQLITE_OK) r=bt(q,1,id);
  if(r==SQLITE_OK) r=sqlite3_step(q);
- int n=sqlite3_changes(s->db);
+ if(r==SQLITE_DONE){fin(q);return ATTO_SQLITE_NOT_FOUND;}
+ if(r!=SQLITE_ROW){fin(q);return failure(r);}
+ const void *stored=sqlite3_column_blob(q,0);
+ int length=sqlite3_column_bytes(q,0);
+ int acked=sqlite3_column_int(q,1);
+ int matches=stored&&length==32&&!memcmp(stored,digest,32);
+ fin(q);
+ if(!matches) return ATTO_SQLITE_ID_COLLISION;
+ if(acked) return ATTO_SQLITE_REPLAYED;
+ r=prep(s->db,&q,"UPDATE outbox SET acked=1 WHERE id=?1 AND acked=0");
+ if(r==SQLITE_OK) r=bt(q,1,id);
+ if(r==SQLITE_OK) r=sqlite3_step(q);
+ int changed=sqlite3_changes(s->db);
  fin(q);
  if(r!=SQLITE_DONE) return failure(r);
- return n?ATTO_SQLITE_OK:ATTO_SQLITE_NOT_FOUND;
+ return changed==1?ATTO_SQLITE_OK:ATTO_SQLITE_UNKNOWN;
+}
+atto_sqlite_status atto_sqlite_install_snapshot(atto_sqlite_store*s,int64_t hwm,const atto_sqlite_snapshot_row*rows,size_t count){
+ if(!s||hwm<0||(count&&!rows)||count>(size_t)INT_MAX) return ATTO_SQLITE_INVALID;
+ for(size_t i=0;i<count;i++){
+   if(!rows[i].record_key||!*rows[i].record_key||rows[i].version<=0||
+      (!rows[i].payload&&rows[i].payload_length)||rows[i].payload_length>(size_t)INT_MAX)
+     return ATTO_SQLITE_INVALID;
+ }
+ sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");
+ if(r!=SQLITE_OK) return failure(r);
+ r=ex(db,"DELETE FROM remote_records");
+ if(r!=SQLITE_OK) goto snapshot_bad;
+ r=ex(db,"DELETE FROM inbox");
+ if(r!=SQLITE_OK) goto snapshot_bad;
+ r=prep(db,&q,"INSERT INTO remote_records(k,v,b) VALUES(?1,?2,?3)");
+ if(r!=SQLITE_OK) goto snapshot_bad;
+ for(size_t i=0;i<count;i++){
+   sqlite3_reset(q);sqlite3_clear_bindings(q);
+   r=bt(q,1,rows[i].record_key);
+   if(r==SQLITE_OK) r=sqlite3_bind_int64(q,2,rows[i].version);
+   if(r==SQLITE_OK) r=bb(q,3,rows[i].payload,rows[i].payload_length);
+   if(r==SQLITE_OK) r=sqlite3_step(q);
+   if(r!=SQLITE_DONE) goto snapshot_bad;
+ }
+ fin(q);q=0;
+ r=prep(db,&q,"UPDATE sync_meta SET cursor=?1 WHERE id=1");
+ if(r==SQLITE_OK) r=sqlite3_bind_int64(q,1,hwm);
+ if(r==SQLITE_OK) r=sqlite3_step(q);
+ fin(q);q=0;
+ if(r!=SQLITE_DONE||sqlite3_changes(db)!=1) goto snapshot_bad;
+ if(ex(db,"COMMIT")!=SQLITE_OK) return ATTO_SQLITE_UNKNOWN;
+ return ATTO_SQLITE_OK;
+snapshot_bad:
+ fin(q);ex(db,"ROLLBACK");return failure(r);
+}
+atto_sqlite_status atto_sqlite_get_remote(atto_sqlite_store*s,const char*k,int64_t*v,void**b,size_t*n){
+ if(!s||!k||!*k||!v||!b||!n) return ATTO_SQLITE_INVALID;
+ *b=NULL;*n=0;sqlite3_stmt*q=0;
+ int r=prep(s->db,&q,"SELECT v,b FROM remote_records WHERE k=?1");
+ if(r==SQLITE_OK) r=bt(q,1,k);
+ if(r==SQLITE_OK) r=sqlite3_step(q);
+ if(r==SQLITE_DONE){fin(q);return ATTO_SQLITE_NOT_FOUND;}
+ if(r!=SQLITE_ROW){fin(q);return failure(r);}
+ int bytes=sqlite3_column_bytes(q,1);const void*src=sqlite3_column_blob(q,1);
+ void*copy=malloc(bytes>0?(size_t)bytes:1);
+ if(!copy){fin(q);return ATTO_SQLITE_ERROR;}
+ if(bytes>0)memcpy(copy,src,(size_t)bytes);
+ *v=sqlite3_column_int64(q,0);*b=copy;*n=(size_t)bytes;fin(q);return ATTO_SQLITE_OK;
 }
 atto_sqlite_status atto_sqlite_get_remote_cursor(atto_sqlite_store*s,int64_t*o){
  if(!s||!o) return ATTO_SQLITE_INVALID;
@@ -77,7 +138,7 @@ atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store*s,int64_t seq,cons
  r=prep(db,&q,"SELECT d,seq FROM inbox WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);
  if(r==SQLITE_ROW){const void*x=sqlite3_column_blob(q,0);int z=sqlite3_column_bytes(q,0);int same=x&&z==32&&!memcmp(x,d,32)&&sqlite3_column_int64(q,1)==seq;fin(q);ex(db,"ROLLBACK");o.status=same?ATTO_SQLITE_REPLAYED:ATTO_SQLITE_ID_COLLISION;return o;}fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  if(seq!=cur+1){ex(db,"ROLLBACK");o.status=ATTO_SQLITE_GAP;o.change_sequence=cur+1;return o;}
- r=prep(db,&q,"INSERT INTO records VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=excluded.v,b=excluded.b WHERE excluded.v>records.v");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,v);if(r==SQLITE_OK)r=bb(q,3,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
+ r=prep(db,&q,"INSERT INTO remote_records VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=excluded.v,b=excluded.b WHERE excluded.v>remote_records.v");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,v);if(r==SQLITE_OK)r=bb(q,3,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
  r=prep(db,&q,"INSERT INTO inbox VALUES(?1,?2,?3,?4,?5)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bb(q,2,d,32);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,3,seq);if(r==SQLITE_OK)r=bt(q,4,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,5,v);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  r=prep(db,&q,"UPDATE sync_meta SET cursor=?1 WHERE id=1 AND cursor=?2");if(r==SQLITE_OK)r=sqlite3_bind_int64(q,1,seq);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,cur);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
  if(ex(db,"COMMIT")!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=v;o.change_sequence=seq;return o;
