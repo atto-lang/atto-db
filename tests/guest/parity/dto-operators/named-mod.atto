@@ -1,0 +1,2 @@
+fnc mod_value(int n): int { return Integer.mod(n, 256); }
+pub fnc main(): int { return mod_value(-214); }

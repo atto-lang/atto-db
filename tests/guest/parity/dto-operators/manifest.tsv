@@ -10,3 +10,6 @@ unsigned-shift-mask	42
 signed-shift-mask	42
 arithmetic-byte	42
 arithmetic-next-byte	255
+named-rem	42
+named-mod	42
+signed-shift	42

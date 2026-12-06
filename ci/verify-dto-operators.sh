@@ -55,7 +55,7 @@ while IFS=$'\t' read -r name expected; do
     fi
     count=$((count+1))
 done < "$corpus/manifest.tsv"
-test "$count" -eq 12
+test "$count" -eq 15
 for src in "$corpus"/*.atto; do
     name="${src##*/}"
     name="${name%.atto}"
