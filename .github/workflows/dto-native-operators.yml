@@ -17,10 +17,10 @@ jobs:
         include:
           - backend: llvm
             repo: atto-source.llvm
-            sha: 084b973c1ae6af202a591ea8a08f702fb6353159
+            sha: be552e75d2082d0facefd2eb792d26f45e046538
           - backend: forge
             repo: atto-source.forge
-            sha: 70542c104d8685c0ff2ecd3dcd7d84e6d16f1e7e
+            sha: 3f0a3403b030ce6c990c784a343f9bb3edb9001b
           - backend: cranelift
             repo: atto-source.cranelift
             sha: b87d0843bef33191f4a44d5deb387e9940ca699b
