@@ -6,6 +6,9 @@ on:
       - 'src/dto/**'
       - 'fixtures/dto-wire-v1.tsv'
       - 'ci/verify-dto-guest.sh'
+      - 'ci/verify-dto-preallocated-guest.sh'
+      - 'reference/dto_wire_preallocated_guests.py'
+      - 'formal/dto_preallocated_commit.smt2'
       - 'tests/guest/**'
       - 'ci/verify-native-wal.sh'
       - '.github/workflows/wal-java-guest.yml'
@@ -98,6 +101,23 @@ jobs:
           test -z "$(git status --porcelain)"
           echo 'JAVA_JVM_GUEST_WAL_ONLY; NO DURABILITY, AOT OR OTHER BACKEND CLAIM'
 
+      - name: Actual DTO preallocated caller-owned Array guests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh ci/verify-dto-preallocated-guest.sh
+          sha256sum -c "$RUNNER_TEMP/wal-compiler/compiler.sha256" >/dev/null
+          test "$(git rev-parse HEAD)" = "$DB_EXPECTED_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DB_EXPECTED_TREE"
+      - name: Prove preflight bounds and failure atomicity
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y z3
+          timeout 30 z3 -smt2 formal/dto_preallocated_commit.smt2 > "$RUNNER_TEMP/dto-preallocated-z3"
+          printf 'unsat\\nunsat\\nunsat\\nsat\\nsat\\n' > "$RUNNER_TEMP/dto-preallocated-expected"
+          cmp "$RUNNER_TEMP/dto-preallocated-expected" "$RUNNER_TEMP/dto-preallocated-z3"
       - name: Actual DTO owned-list MessagePack guests
         shell: bash
         run: |
