@@ -59,7 +59,13 @@ while IFS=$'\t' read -r name expected; do
     seen[$name]=1
     src="$corpus/$name"
     [[ -f "$src" ]] || exit 2
-    if [[ "$backend" == cranelift && "$mode" == diagnostic && "$name" =~ ^(arithmetic-byte|arithmetic-next-byte|named-rem|named-mod)\\.atto$ ]]; then
+    deny_helper=0
+    if [[ "$backend" == cranelift && "$mode" == diagnostic ]]; then
+        case "$name" in
+            arithmetic-byte.atto|arithmetic-next-byte.atto|named-rem.atto|named-mod.atto) deny_helper=1 ;;
+        esac
+    fi
+    if [[ "$deny_helper" -eq 1 ]]; then
         # These helper-call arithmetic forms are outside Cranelift's restricted
         # helper frontend. The same arithmetic primitives are separately
         # qualified with main-only 84-case guests; keep this lane fail-closed.
