@@ -98,6 +98,12 @@ atto_sqlite_status atto_sqlite_install_snapshot(atto_sqlite_store*s,int64_t hwm,
    if(r!=SQLITE_DONE) goto snapshot_bad;
  }
  fin(q);q=0;
+ r=prep(db,&q,"SELECT cursor FROM sync_meta WHERE id=1");
+ if(r==SQLITE_OK) r=sqlite3_step(q);
+ if(r!=SQLITE_ROW) goto snapshot_bad;
+ int64_t current_cursor=sqlite3_column_int64(q,0);
+ fin(q);q=0;
+ if(hwm<current_cursor){ex(db,"ROLLBACK");return ATTO_SQLITE_GAP;}
  r=prep(db,&q,"UPDATE sync_meta SET cursor=?1 WHERE id=1");
  if(r==SQLITE_OK) r=sqlite3_bind_int64(q,1,hwm);
  if(r==SQLITE_OK) r=sqlite3_step(q);
