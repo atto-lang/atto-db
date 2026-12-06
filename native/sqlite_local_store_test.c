@@ -38,6 +38,8 @@ atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
  assert(rv==7&&rn==9&&memcmp(rb,"snapshot",9)==0);atto_sqlite_free(rb);
  assert(atto_sqlite_get(s,"doc",&read_version,&read_payload,&read_length)==ATTO_SQLITE_OK);
  assert(read_version==1&&read_length==4&&memcmp(read_payload,"one",4)==0);atto_sqlite_free(read_payload);
+ assert(atto_sqlite_install_snapshot(s,11,NULL,0)==ATTO_SQLITE_GAP);
+ assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==12);
  assert(atto_sqlite_install_snapshot(s,13,NULL,0)==ATTO_SQLITE_OK);
  assert(atto_sqlite_get_remote(s,"snap-doc",&rv,&rb,&rn)==ATTO_SQLITE_NOT_FOUND);
 
