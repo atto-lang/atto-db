@@ -33,7 +33,15 @@ jobs:
           set -euo pipefail
           [[ "$DB_EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$DB_EXPECTED_COMMIT"
-          expected_tree="$(curl --fail --silent --show-error --retry 2 "https://api.github.com/repos/atto-lang/atto-db/git/commits/$DB_EXPECTED_COMMIT" | jq -er '.tree.sha')"
+          # Independently fetch the immutable public commit into a fresh Git
+          # object database rather than depending on anonymous REST quotas.
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          verification_root="$(mktemp -d "$RUNNER_TEMP/db-provenance.XXXXXXXX")"
+          git -C "$verification_root" init -q
+          git -C "$verification_root" -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-db.git "$DB_EXPECTED_COMMIT"
+          test "$(git -C "$verification_root" rev-parse FETCH_HEAD)" = "$DB_EXPECTED_COMMIT"
+          expected_tree="$(git -C "$verification_root" rev-parse 'FETCH_HEAD^{tree}')"
+          git -C "$verification_root" fsck --full --strict
           [[ "$expected_tree" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse 'HEAD^{tree}')" = "$expected_tree"
           test -z "$(git status --porcelain)"
