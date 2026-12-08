@@ -10,6 +10,8 @@ on:
       - 'reference/nonstop_full_restore.py'
       - 'reference/nonstop_manifest.py'
       - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_certified_fence.py'
+      - 'reference/nonstop_certified_fence_model.mjs'
       - 'reference/nonstop_voter_model.mjs'
       - 'reference/nonstop_manifest_interop.py'
       - 'reference/nonstop_manifest_model.mjs'
@@ -32,6 +34,8 @@ on:
       - 'reference/nonstop_full_restore.py'
       - 'reference/nonstop_manifest.py'
       - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_certified_fence.py'
+      - 'reference/nonstop_certified_fence_model.mjs'
       - 'reference/nonstop_voter_model.mjs'
       - 'reference/nonstop_manifest_interop.py'
       - 'reference/nonstop_manifest_model.mjs'
@@ -68,6 +72,8 @@ jobs:
           python3 reference/nonstop_full_restore.py
           python3 reference/nonstop_manifest.py
           python3 reference/nonstop_voter.py
+          python3 reference/nonstop_certified_fence.py
+          node reference/nonstop_certified_fence_model.mjs
           node reference/nonstop_voter_model.mjs
           python3 reference/nonstop_manifest_interop.py
           node reference/nonstop_manifest_model.mjs
