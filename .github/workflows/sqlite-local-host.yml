@@ -130,6 +130,15 @@ jobs:
           "$d/copy"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_incremental_test.c -lsqlite3 -o "$d/copy-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/copy-san"
+      - name: Isolated capture with writes between batches
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_isolated_test.c -lsqlite3 -o "$d/isolated"
+          "$d/isolated"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_isolated_test.c -lsqlite3 -o "$d/isolated-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/isolated-san"
       - name: Finite native scheduled driver differential
         run: |
           set -euo pipefail
