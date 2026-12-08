@@ -1,4 +1,4 @@
-"""Conservative full-prefix election gate, not Raft or candidate durability proof."""
+"""Conservative full-prefix election gate, candidate self-attestation; not Raft or remote hardware proof."""
 import hashlib
 import hmac
 import tempfile
@@ -8,7 +8,7 @@ from nonstop_log import ZERO, canonical, connect, entry, tx
 from nonstop_voter import MAX, MEMBERS
 
 LIMIT = 64
-DOMAIN = b'atto/nonstop/fresh-vote/v1\x00'
+DOMAIN = b'atto/nonstop/fresh-vote/v2\x00'
 
 
 def validate(scope, term, candidate, rows):
@@ -41,16 +41,20 @@ def cast(db, key, scope, voter, term, candidate, rows, fault=False):
     if voter not in MEMBERS or type(key) is not bytes or len(key) < 32:
         return None
     try:
-        tip = validate(scope,term,candidate,rows)
+        if type(rows) not in (list, tuple) or len(rows) > LIMIT:
+            return None
+        candidate_rows = [tuple(r) for r in rows]
+        tip = validate(scope,term,candidate,candidate_rows)
     except (ValueError, TypeError):
         return None
-    candidate_rows = [tuple(r) for r in rows]
     def body():
         s,v,current,leader,committed = db.execute('SELECT scope,member,term,leader,committed FROM meta').fetchone()
         prior = db.execute('SELECT term,candidate,length,tip FROM fresh_vote').fetchone()
         own = local_rows(db)
         ballot = (term,candidate,*tip)
         if (s,v) != (scope,voter) or term < current or not 0 <= committed <= len(own) <= LIMIT or own != candidate_rows[:len(own)]:
+            return False
+        if voter == candidate and own != candidate_rows:
             return False
         if prior and (term < prior[0] or (term == prior[0] and prior != ballot)):
             return False
@@ -75,7 +79,7 @@ def certificate(keys, scope, term, candidate, rows, votes):
             if voter not in MEMBERS or voter in seen or type(tag) is not str or not tag.isascii() or len(tag)!=64 or not hmac.compare_digest(tag,sign(keys[voter],voter,scope,term,candidate,tip)):
                 return False
             seen.add(voter)
-        return True
+        return candidate in seen
     except (ValueError, TypeError):
         return False
 
@@ -111,6 +115,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT term,leader FROM meta').fetchone(),(1,'a'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM fresh_vote').fetchone(),(0,))
         self.assertIsNotNone(self.cast(self.rows,candidate='c'))
+    def test_candidate_must_persist_exact_history(self):
+        candidate = connect(self.path/'b',self.scope,'b')
+        self.addCleanup(candidate.close)
+        configure(candidate)
+        keys={v:bytes([i+1])*32 for i,v in enumerate(MEMBERS)}
+        a=cast(self.db,keys['a'],self.scope,'a',2,'b',self.rows)
+        self.assertIsNotNone(a)
+        self.assertIsNone(cast(candidate,keys['b'],self.scope,'b',2,'b',self.rows))
+        self.assertEqual(candidate.execute('SELECT term FROM meta').fetchone(),(0,))
+        candidate.execute('INSERT INTO log VALUES(?,?,?,?,?,?)',self.rows[0])
+        b=cast(candidate,keys['b'],self.scope,'b',2,'b',self.rows)
+        self.assertTrue(certificate(keys,self.scope,2,'b',self.rows,[a,b]))
+        tip=validate(self.scope,2,'b',self.rows)
+        c=('c',sign(keys['c'],'c',self.scope,2,'b',tip))
+        self.assertFalse(certificate(keys,self.scope,2,'b',self.rows,[a,c]))
+        old=[(v,hmac.new(keys[v],b'atto/nonstop/fresh-vote/v1\x00'+canonical([v,self.scope,2,'b',*tip]),hashlib.sha256).hexdigest()) for v in ('a','b')]
+        self.assertFalse(certificate(keys,self.scope,2,'b',self.rows,old))
+        candidate.close()
+        reopened=connect(self.path/'b',self.scope,'b')
+        try: self.assertEqual(cast(reopened,keys['b'],self.scope,'b',2,'b',self.rows),b)
+        finally: reopened.close()
+
     def test_malformed_and_certificate(self):
         for bad in ([self.rows[0]]*65, [(True,*self.rows[0][1:])], [(*self.rows[0][:-1],ZERO)]): self.assertIsNone(self.cast(bad))
         keys={v:bytes([i+1])*32 for i,v in enumerate(MEMBERS)}
