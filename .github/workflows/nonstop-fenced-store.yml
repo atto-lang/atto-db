@@ -7,6 +7,7 @@ on:
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_atomic_history.mjs'
+      - 'reference/nonstop_recovery_authority.mjs'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
   push:
@@ -16,6 +17,7 @@ on:
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_atomic_history.mjs'
+      - 'reference/nonstop_recovery_authority.mjs'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
 permissions:
@@ -39,6 +41,7 @@ jobs:
           python3 reference/nonstop_checkpoint_test.py
           python3 reference/nonstop_strict_checkpoint.py
           node reference/nonstop_atomic_history.mjs
+          node reference/nonstop_recovery_authority.mjs
       - name: Verify SMT obligation ledger
         run: |
           sudo apt-get update
