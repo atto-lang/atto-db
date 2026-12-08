@@ -49,6 +49,8 @@ jobs:
         run: node reference/sqlite-replication-model.mjs
       - name: Finite memory snapshot atomicity and mutation controls
         run: node reference/sqlite-snapshot-model.mjs
+      - name: Finite outbox count and payload admission model
+        run: node reference/sqlite-outbox-admission-model.mjs
       - name: SQLite transactional adapter (GCC and sanitizers)
         shell: bash
         run: |
