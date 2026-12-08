@@ -1,10 +1,19 @@
+#define _POSIX_C_SOURCE 200809L
 #include "sqlite_scheduled_snapshot.h"
 #include <stdlib.h>
+#if defined(__linux__)
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 struct atto_sqlite_snapshot_driver {
  atto_sqlite_store *disk,*memory;
  atto_sqlite_snapshot_policy p;
  uint64_t now,committed,durable,dirty_since,retry_at,delay;
- int uncertain,draining,failed;
+ int uncertain,draining,failed,lock_fd;
 };
 static uint64_t sat_add(uint64_t a,uint64_t b){return a>UINT64_MAX-b?UINT64_MAX:a+b;}
 static int valid(atto_sqlite_snapshot_policy p){
@@ -16,11 +25,59 @@ atto_sqlite_status atto_snapshot_driver_open(const char *path,atto_sqlite_snapsh
  if(!path||!*path||!valid(p)||now==UINT64_MAX)return ATTO_SQLITE_INVALID;
  atto_sqlite_snapshot_driver *d=calloc(1,sizeof(*d));
  if(!d)return ATTO_SQLITE_ERROR;
- d->p=p;d->now=now;d->delay=p.retry_base;
+ d->lock_fd=-1;d->p=p;d->now=now;d->delay=p.retry_base;
  atto_sqlite_status s=atto_sqlite_open(path,&d->disk);
  if(s==ATTO_SQLITE_OK)s=atto_sqlite_restore_memory_limited(d->disk,p.max_pages,p.max_bytes,&d->memory);
  if(s!=ATTO_SQLITE_OK){atto_snapshot_driver_close(d);return s;}
  *out=d;return ATTO_SQLITE_OK;
+}
+/* Directory inode lock avoids lock-file deletion/recreation and aliases of
+ * the directory path. Conservative: one cooperating snapshot per directory.
+ * Trusted ancestors, private directory, and no nonparticipating writers or
+ * renames are preconditions. Do not fork with a live handle. */
+atto_sqlite_status atto_snapshot_driver_open_exclusive(const char*path,atto_sqlite_snapshot_policy p,uint64_t now,atto_sqlite_snapshot_driver**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!path||path[0]!='/'||!valid(p)||now==UINT64_MAX)return ATTO_SQLITE_INVALID;
+#if defined(__linux__)
+ const char*base=strrchr(path,'/')+1;
+ if(!*base||!strcmp(base,".")||!strcmp(base,".."))return ATTO_SQLITE_INVALID;
+ size_t len=(size_t)(base-path)-1;
+ if(!len)return ATTO_SQLITE_INVALID;
+ char*dir=malloc(len+1);
+ if(!dir)return ATTO_SQLITE_ERROR;
+ memcpy(dir,path,len);dir[len]=0;
+ int fd=open(dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ free(dir);
+ if(fd<0)return ATTO_SQLITE_INVALID;
+ struct stat st;
+ atto_sqlite_status result=ATTO_SQLITE_INVALID;
+ if(fstat(fd,&st)!=0||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077)!=0)goto done;
+ if(flock(fd,LOCK_EX|LOCK_NB)!=0){
+  result=(errno==EWOULDBLOCK||errno==EAGAIN)?ATTO_SQLITE_BACKPRESSURE:ATTO_SQLITE_ERROR;
+  goto done;
+ }
+ /* Validate the database and any SQLite-managed sidecars before open.
+  * Same-UID hostile filesystem races are outside this advisory contract. */
+ static const char*suffixes[]={"","-journal","-wal","-shm"};
+ size_t base_len=strlen(base);
+ if(base_len>SIZE_MAX-9)goto done;
+ char*name=malloc(base_len+9);
+ if(!name){result=ATTO_SQLITE_ERROR;goto done;}
+ for(size_t i=0;i<sizeof suffixes/sizeof suffixes[0];i++){
+  memcpy(name,base,base_len);strcpy(name+base_len,suffixes[i]);
+  if(fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW)==0){
+   if(!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_uid!=geteuid()||(st.st_mode&022)!=0){free(name);goto done;}
+  }else if(errno!=ENOENT){free(name);goto done;}
+ }
+ free(name);
+ result=atto_snapshot_driver_open(path,p,now,out);
+ if(result==ATTO_SQLITE_OK){(*out)->lock_fd=fd;return result;}
+done:
+ (void)close(fd);return result;
+#else
+ (void)p;(void)now;return ATTO_SQLITE_INVALID;
+#endif
 }
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver*d,uint64_t now,const char*id,const uint8_t digest[32],const char*key,int64_t expected,const void*data,size_t bytes){
  atto_sqlite_result r={ATTO_SQLITE_INVALID,0,0};
@@ -95,5 +152,9 @@ atto_sqlite_status atto_snapshot_driver_finish_shutdown(atto_sqlite_snapshot_dri
  atto_snapshot_driver_close(d);*owner=NULL;return ATTO_SQLITE_OK;
 }
 void atto_snapshot_driver_close(atto_sqlite_snapshot_driver*d){
- if(d){atto_sqlite_close(d->memory);atto_sqlite_close(d->disk);free(d);}
+ if(d){atto_sqlite_close(d->memory);atto_sqlite_close(d->disk);
+#if defined(__linux__)
+ if(d->lock_fd>=0)(void)close(d->lock_fd);
+#endif
+ free(d);}
 }
