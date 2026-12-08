@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from nonstop_freshness import cast, certificate, configure, local_rows, validate
-from nonstop_log import ZERO, activate as legacy, append, commit, connect, entry, tx
+from nonstop_log import ZERO, activate as legacy, append, commit, connect, entry, tx, protocol_allows
 from nonstop_voter import MEMBERS, connect as voter_connect, vote
 
 
@@ -29,6 +29,8 @@ def activate(db, keys, scope, term, candidate, rows, votes, fault=False):
         return 'invalid'
     ballot = (term, candidate, *tip)
     def body():
+        if not protocol_allows(db,term):
+            return 'stale-protocol'
         s, member, current, leader, committed = db.execute('SELECT scope,member,term,leader,committed FROM meta').fetchone()
         if s != scope or term < current:
             return 'stale'

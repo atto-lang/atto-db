@@ -4,7 +4,7 @@ import hmac
 import tempfile
 import unittest
 from pathlib import Path
-from nonstop_log import ZERO, canonical, connect, entry, tx
+from nonstop_log import ZERO, canonical, connect, entry, tx, protocol_allows
 from nonstop_voter import MAX, MEMBERS
 
 LIMIT = 64
@@ -48,6 +48,8 @@ def cast(db, key, scope, voter, term, candidate, rows, fault=False):
     except (ValueError, TypeError):
         return None
     def body():
+        if not protocol_allows(db,term):
+            return False
         s,v,current,leader,committed = db.execute('SELECT scope,member,term,leader,committed FROM meta').fetchone()
         prior = db.execute('SELECT term,candidate,length,tip FROM fresh_vote').fetchone()
         own = local_rows(db)
