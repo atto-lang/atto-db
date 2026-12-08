@@ -4,6 +4,7 @@
 /* Trusted, serialized caller only. The disk path is an exclusive disposable
  * snapshot, never a live sync store. No background thread or guest binding. */
 typedef struct atto_sqlite_snapshot_driver atto_sqlite_snapshot_driver;
+typedef struct atto_snapshot_budget atto_snapshot_budget;
 typedef struct {
  uint64_t interval, threshold, retry_base, retry_cap;
  int max_pages;
@@ -22,6 +23,14 @@ atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_p
  * private directory owned by euid. One cooperating driver per directory.
  * No nonparticipating writers, path replacement, or fork with live handles. */
 atto_sqlite_status atto_snapshot_driver_open_exclusive(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
+/* Shared process-local main-image admission. Thread-safe reserve/release
+ * across distinct drivers; driver calls remain serialized. Pool lifetime
+ * must outlive all users, including in-flight opens. Destroy only quiescent.
+ * Not RSS, allocator, journal, temp or page-cache accounting. */
+atto_sqlite_status atto_snapshot_budget_create(uint64_t,atto_snapshot_budget **);
+atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget *,uint64_t *);
+atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget **);
+atto_sqlite_status atto_snapshot_driver_open_budgeted(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_bytes,atto_sqlite_snapshot_driver **);
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
 /* One bounded page batch per invocation; source writes are backpressured
