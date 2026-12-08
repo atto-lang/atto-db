@@ -27,6 +27,10 @@ atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint6
 /* One bounded page batch per invocation; source writes are backpressured
  * while a copy is live. Caller yields between batches. Not a wall-time bound. */
 atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_driver *,uint64_t,int,int);
+/* Opt-in private capture; extra_bytes caps the additional main database,
+ * not total RAM. Synchronous capture, writes allowed BETWEEN disk batches.
+ * A live copy must continue in its original mode. */
+atto_snapshot_tick atto_snapshot_driver_tick_isolated(atto_sqlite_snapshot_driver *,uint64_t,int,int,uint64_t extra_bytes);
 /* Cancel an incomplete copy and roll back its destination; schedule retry. */
 atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver *,uint64_t);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
