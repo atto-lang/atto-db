@@ -1,4 +1,5 @@
 #include "sqlite_local_store.h"
+#include "sqlite_snapshot_copy_internal.h"
 #include "sqlite_page_cap.h"
 #include <sqlite3.h>
 #include <limits.h>
@@ -101,6 +102,29 @@ atto_sqlite_status atto_sqlite_claim_owner(atto_sqlite_store *s,uint64_t tenant,
 void atto_sqlite_close(atto_sqlite_store*s){if(s){sqlite3_close_v2(s->db);free(s);}}
 /* Both handles must be exclusively held by the same caller. Destination is
  * an explicitly disposable/replacable snapshot store, never a live writer. */
+atto_sqlite_status atto_snapshot_copy_start(atto_sqlite_store*s,atto_sqlite_store*d,atto_snapshot_copy**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!s||!d||s==d||!s->memory||d->memory||
+    !sqlite3_get_autocommit(s->db)||!sqlite3_get_autocommit(d->db))return ATTO_SQLITE_INVALID;
+ if(s->owner[0]||d->owner[0]||check_fence(s)!=ATTO_SQLITE_OK||check_fence(d)!=ATTO_SQLITE_OK)return ATTO_SQLITE_FENCED;
+ *out=sqlite3_backup_init(d->db,"main",s->db,"main");
+ return *out?ATTO_SQLITE_OK:ATTO_SQLITE_ERROR;
+}
+atto_copy_result atto_snapshot_copy_step(atto_snapshot_copy**owner,int pages){
+ if(!owner||!*owner||pages<=0)return COPY_ERROR;
+ int step=sqlite3_backup_step(*owner,pages);
+ if(step==SQLITE_OK)return COPY_MORE;
+ int finish=sqlite3_backup_finish(*owner);*owner=NULL;
+ if(step==SQLITE_DONE)return finish==SQLITE_OK?COPY_PUBLISHED:COPY_UNKNOWN;
+ if(finish!=SQLITE_OK)return COPY_UNKNOWN;
+ return step==SQLITE_BUSY||step==SQLITE_LOCKED?COPY_RETRY:COPY_ERROR;
+}
+atto_copy_result atto_snapshot_copy_cancel(atto_snapshot_copy**owner){
+ if(!owner||!*owner)return COPY_ERROR;
+ int rc=sqlite3_backup_finish(*owner);*owner=NULL;
+ return rc==SQLITE_OK?COPY_RETRY:COPY_UNKNOWN;
+}
 static atto_sqlite_status copy_store(atto_sqlite_store*source,atto_sqlite_store*destination,int max_pages){
  if(!source||!destination||source==destination||max_pages<=0)
    return ATTO_SQLITE_INVALID;
