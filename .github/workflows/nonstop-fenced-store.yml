@@ -7,6 +7,7 @@ on:
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_install.py'
+      - 'reference/nonstop_full_restore.py'
       - 'reference/NonStopAdmission.java'
       - 'reference/nonstop_host_parity.py'
       - 'reference/nonstop_install_model.mjs'
@@ -21,6 +22,7 @@ on:
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_install.py'
+      - 'reference/nonstop_full_restore.py'
       - 'reference/NonStopAdmission.java'
       - 'reference/nonstop_host_parity.py'
       - 'reference/nonstop_install_model.mjs'
@@ -49,6 +51,7 @@ jobs:
           python3 reference/nonstop_checkpoint_test.py
           python3 reference/nonstop_strict_checkpoint.py
           python3 reference/nonstop_install.py
+          python3 reference/nonstop_full_restore.py
           python3 reference/nonstop_host_parity.py
           node reference/nonstop_install_model.mjs
           node reference/nonstop_atomic_history.mjs
