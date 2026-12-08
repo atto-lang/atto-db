@@ -83,6 +83,15 @@ jobs:
           trap 'rm -rf "$d"' EXIT
           cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_page_cap_adapter_test.c -lsqlite3 -o "$d/adapter"
           "$d/adapter"
+      - name: Pinned page and byte bounded restore
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_page_cap_restore_test.c -lsqlite3 -o "$d/restore"
+          "$d/restore"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_page_cap_restore_test.c -lsqlite3 -o "$d/restore-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/restore-san"
       - name: SQLite main page cap and rollback witness
         run: |
           set -euo pipefail
