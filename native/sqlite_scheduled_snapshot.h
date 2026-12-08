@@ -82,4 +82,15 @@ atto_sqlite_status atto_snapshot_scheduler_finish(atto_snapshot_scheduler *,uint
 /* Explicit loss of volatile writes, including on destroy. */
 atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler *,uint64_t id);
 void atto_snapshot_scheduler_destroy(atto_snapshot_scheduler *);
+/* At most one retained durability ticket per slot. Captures current
+ * committed watermark, expiry is exclusive in caller-clock units. Pending
+ * tickets force early service but respect retry. Cancellation/expiry do not
+ * roll back writes or cancel a copy. Terminal result is retained until release;
+ * graceful finish requires release, abort/destroy invalidates tickets.
+ * Time is observed at serialized calls, not actual elapsed disk time. */
+typedef enum { SNAP_WAIT_PENDING=0,SNAP_WAIT_DURABLE,SNAP_WAIT_EXPIRED,SNAP_WAIT_CANCELLED,SNAP_WAIT_UNKNOWN,SNAP_WAIT_FAILED } atto_snapshot_wait;
+atto_sqlite_status atto_snapshot_scheduler_request(atto_snapshot_scheduler *,uint64_t id,uint64_t now,uint64_t expires,uint64_t *ticket);
+atto_sqlite_status atto_snapshot_scheduler_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now,atto_snapshot_wait *);
+atto_sqlite_status atto_snapshot_scheduler_cancel_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_release_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket);
 #endif
