@@ -6,6 +6,8 @@ on:
       - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
+      - 'reference/nonstop_install.py'
+      - 'reference/nonstop_install_model.mjs'
       - 'reference/nonstop_atomic_history.mjs'
       - 'reference/nonstop_recovery_authority.mjs'
       - 'reference/nonstop_fencing.smt2'
@@ -16,6 +18,8 @@ on:
       - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_checkpoint_test.py'
       - 'reference/nonstop_strict_checkpoint.py'
+      - 'reference/nonstop_install.py'
+      - 'reference/nonstop_install_model.mjs'
       - 'reference/nonstop_atomic_history.mjs'
       - 'reference/nonstop_recovery_authority.mjs'
       - 'reference/nonstop_fencing.smt2'
@@ -40,6 +44,8 @@ jobs:
           python3 reference/nonstop_process_test.py
           python3 reference/nonstop_checkpoint_test.py
           python3 reference/nonstop_strict_checkpoint.py
+          python3 reference/nonstop_install.py
+          node reference/nonstop_install_model.mjs
           node reference/nonstop_atomic_history.mjs
           node reference/nonstop_recovery_authority.mjs
       - name: Verify SMT obligation ledger
