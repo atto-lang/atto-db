@@ -10,7 +10,7 @@ static int prep(sqlite3*d,sqlite3_stmt**s,const char*q){return sqlite3_prepare_v
 static int bt(sqlite3_stmt*s,int i,const char*v){return sqlite3_bind_text(s,i,v,-1,SQLITE_TRANSIENT);}
 static int bb(sqlite3_stmt*s,int i,const void*v,size_t n){return n>(size_t)INT_MAX?SQLITE_TOOBIG:(n==0?sqlite3_bind_zeroblob(s,i,0):sqlite3_bind_blob(s,i,v,(int)n,SQLITE_TRANSIENT));}
 static void fin(sqlite3_stmt*s){if(s)sqlite3_finalize(s);}
-static atto_sqlite_status failure(int rc){(void)rc;return ATTO_SQLITE_ERROR;}
+static atto_sqlite_status failure(int rc){return (rc&255)==SQLITE_FULL?ATTO_SQLITE_BACKPRESSURE:ATTO_SQLITE_ERROR;}
 static const char *ddl=
 "CREATE TABLE IF NOT EXISTS local_owner_fence(id INTEGER PRIMARY KEY CHECK(id=1),tenant INTEGER NOT NULL CHECK(tenant>0),actor INTEGER NOT NULL CHECK(actor>0),epoch INTEGER NOT NULL CHECK(epoch>0),issuer INTEGER NOT NULL CHECK(issuer>0),gate INTEGER NOT NULL CHECK(gate>0));"
 "CREATE TABLE IF NOT EXISTS records(k TEXT PRIMARY KEY,v INTEGER NOT NULL CHECK(v>0),b BLOB NOT NULL);"
@@ -77,7 +77,8 @@ static atto_sqlite_status check_fence(atto_sqlite_store *s) {
  fin(q);return result;
 }
 static atto_sqlite_status rollback_status(sqlite3 *db,atto_sqlite_status status){
- return ex(db,"ROLLBACK")==SQLITE_OK?status:ATTO_SQLITE_UNKNOWN;
+ /* SQLITE_FULL and other statement failures may already roll back the transaction. */
+ return sqlite3_get_autocommit(db)||ex(db,"ROLLBACK")==SQLITE_OK?status:ATTO_SQLITE_UNKNOWN;
 }
 /* Trusted runtime only. A strictly newer incarnation of the same actor is
  * required even when a process restarts or a previous claim response is lost. */
@@ -133,6 +134,63 @@ atto_sqlite_status atto_sqlite_restore_memory(atto_sqlite_store*source,int max_p
  *out=memory;
  return ATTO_SQLITE_OK;
 }
+/* Bounded restore uses a pinned source read transaction, so the page
+ * size/count, fence and copied contents refer to the same SQLite snapshot.
+ * Neither the cap nor publication depends on an unpinned preflight read. */
+atto_sqlite_status atto_sqlite_restore_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!source||source->memory||max_pages<=0||!max_bytes||!sqlite3_get_autocommit(source->db))return ATTO_SQLITE_INVALID;
+ sqlite3*db=source->db;
+ int rc=ex(db,"BEGIN");
+ if(rc!=SQLITE_OK)return failure(rc);
+ atto_sqlite_status status=check_fence(source);
+ if(source->owner[0]||status!=ATTO_SQLITE_OK)return rollback_status(db,source->owner[0]?ATTO_SQLITE_FENCED:status);
+ sqlite3_int64 pages=0,size=0,actual=0;
+ atto_sqlite_store*memory=NULL;
+ status=ATTO_SQLITE_ERROR;
+ if(atto_page_scalar(db,"PRAGMA main.page_count",&pages)!=SQLITE_OK||
+    atto_page_scalar(db,"PRAGMA main.page_size",&size)!=SQLITE_OK||
+    pages<=0||size<512||size>65536||(size&(size-1)))goto done;
+ uint64_t budget=max_bytes/(uint64_t)size;
+ if(budget>(uint64_t)max_pages)budget=(uint64_t)max_pages;
+ if((uint64_t)pages>budget){status=ATTO_SQLITE_BACKPRESSURE;goto done;}
+ memory=calloc(1,sizeof(*memory));
+ if(!memory)goto done;
+ rc=sqlite3_open_v2(":memory:",&memory->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
+ if(rc!=SQLITE_OK)goto done;
+ memory->memory=1;
+ char sql[80];
+ int n=snprintf(sql,sizeof sql,"PRAGMA main.page_size=%lld",(long long)size);
+ if(n<0||(size_t)n>=sizeof sql||ex(memory->db,sql)!=SQLITE_OK||
+    ex(memory->db,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA journal_mode=MEMORY;PRAGMA busy_timeout=5000;")!=SQLITE_OK)goto done;
+ if(atto_page_scalar(memory->db,"PRAGMA main.page_size",&actual)!=SQLITE_OK||actual!=size)goto done;
+ rc=atto_page_cap(memory->db,(int)budget);
+ if(rc!=SQLITE_OK){status=failure(rc);goto done;}
+ sqlite3_backup*b=sqlite3_backup_init(memory->db,"main",db,"main");
+ if(!b)goto done;
+ int step=sqlite3_backup_step(b,(int)budget);
+ int finish=sqlite3_backup_finish(b);
+ if(step!=SQLITE_DONE||finish!=SQLITE_OK){
+   status=(step==SQLITE_OK||step==SQLITE_BUSY||step==SQLITE_LOCKED||(step&255)==SQLITE_FULL)?ATTO_SQLITE_BACKPRESSURE:ATTO_SQLITE_ERROR;
+   goto done;
+ }
+ /* The destination is still private: verify the copied geometry and
+  * reinstall/read back the cap before releasing it to the caller. */
+ if(atto_page_scalar(memory->db,"PRAGMA main.page_size",&actual)!=SQLITE_OK||actual!=size||
+    atto_page_scalar(memory->db,"PRAGMA main.page_count",&actual)!=SQLITE_OK||actual!=pages)goto done;
+ rc=atto_page_cap(memory->db,(int)budget);
+ if(rc!=SQLITE_OK){status=failure(rc);goto done;}
+ if(atto_page_scalar(memory->db,"PRAGMA foreign_keys",&actual)!=SQLITE_OK||actual!=1||
+    atto_page_scalar(memory->db,"PRAGMA synchronous",&actual)!=SQLITE_OK||actual!=2)goto done;
+ status=ATTO_SQLITE_OK;
+done:
+ /* End the read transaction regardless of result. No partial destination
+  * has ever been published; on any uncertainty, destroy it. */
+ status=rollback_status(db,status);
+ if(status!=ATTO_SQLITE_OK){atto_sqlite_close(memory);return status;}
+ *out=memory;return ATTO_SQLITE_OK;
+}
 static atto_sqlite_result put_store(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n,int64_t max_pending,int64_t max_payload_bytes){
  atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
  sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");if(r!=SQLITE_OK){o.status=failure(r);return o;}
@@ -164,7 +222,7 @@ static atto_sqlite_result put_store(atto_sqlite_store*s,const char*id,const uint
  r=prep(db,&q,"INSERT INTO outbox(id) VALUES(?1)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  r=prep(db,&q,"SELECT seq FROM changes WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);if(r!=SQLITE_ROW)goto bad;o.change_sequence=sqlite3_column_int64(q,0);fin(q);
  if(commit_store(db)!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=next;return o;
-bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
+bad:fin(q);o.status=rollback_status(db,failure(r));return o;
 }
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n){
  return put_store(s,id,d,k,expected,b,n,0,0);
@@ -304,7 +362,7 @@ atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store*s,int64_t seq,cons
  r=prep(db,&q,"INSERT INTO inbox_payload VALUES(?1,?2)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bb(q,2,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  r=prep(db,&q,"UPDATE sync_meta SET cursor=?1 WHERE id=1 AND cursor=?2");if(r==SQLITE_OK)r=sqlite3_bind_int64(q,1,seq);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,cur);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE||sqlite3_changes(db)!=1)goto bad;
  if(commit_store(db)!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=v;o.change_sequence=seq;return o;
-bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
+bad:fin(q);o.status=rollback_status(db,failure(r));return o;
 }
 
 /* Returned payloads and event strings are caller-owned and freed with the
