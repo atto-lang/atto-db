@@ -81,5 +81,13 @@ atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
  atto_sqlite_close(s);
  assert(atto_sqlite_open_memory(&s)==ATTO_SQLITE_OK);
  assert(atto_sqlite_get(s,"empty",&read_version,&read_payload,&read_length)==ATTO_SQLITE_NOT_FOUND);
+ assert(atto_sqlite_put_bounded(s,"first",a,"k",0,"a",1,0).status==ATTO_SQLITE_INVALID);
+ assert(atto_sqlite_put_bounded(s,"first",a,"k",0,"a",1,1).status==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put_bounded(s,"first",a,"k",0,"a",1,1).status==ATTO_SQLITE_REPLAYED);
+ assert(atto_sqlite_put_bounded(s,"second",b,"k",1,"b",1,1).status==ATTO_SQLITE_BACKPRESSURE);
+ assert(atto_sqlite_get(s,"k",&read_version,&read_payload,&read_length)==ATTO_SQLITE_OK);
+ assert(read_version==1&&read_length==1&&!memcmp(read_payload,"a",1));atto_sqlite_free(read_payload);
+ assert(atto_sqlite_ack_outbox(s,"first",a)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put_bounded(s,"second",b,"k",1,"b",1,1).status==ATTO_SQLITE_OK);
  atto_sqlite_close(s);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
 }

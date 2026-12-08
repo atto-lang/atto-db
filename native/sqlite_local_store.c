@@ -15,6 +15,7 @@ static const char *ddl=
 "CREATE TABLE IF NOT EXISTS ops(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),k TEXT NOT NULL,v INTEGER NOT NULL);"
 "CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE REFERENCES ops(id),k TEXT NOT NULL,v INTEGER NOT NULL,b BLOB NOT NULL);"
 "CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY REFERENCES ops(id),acked INTEGER NOT NULL DEFAULT 0 CHECK(acked IN(0,1)));"
+"CREATE INDEX IF NOT EXISTS outbox_ack_idx ON outbox(acked);"
 "CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),seq INTEGER NOT NULL UNIQUE,k TEXT NOT NULL,v INTEGER NOT NULL);"
 "CREATE TABLE IF NOT EXISTS remote_records(k TEXT PRIMARY KEY,v INTEGER NOT NULL CHECK(v>0),b BLOB NOT NULL);"
 "CREATE TABLE IF NOT EXISTS sync_meta(id INTEGER PRIMARY KEY CHECK(id=1),cursor INTEGER NOT NULL CHECK(cursor>=0));"
@@ -58,13 +59,21 @@ atto_sqlite_status atto_sqlite_snapshot_to_disk(atto_sqlite_store*source,atto_sq
  if(step==SQLITE_OK||step==SQLITE_BUSY||step==SQLITE_LOCKED) return ATTO_SQLITE_BACKPRESSURE;
  return ATTO_SQLITE_ERROR;
 }
-atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n){
+static atto_sqlite_result put_store(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n,int64_t max_pending){
  atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
  sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");if(r!=SQLITE_OK){o.status=failure(r);return o;}
  r=prep(db,&q,"SELECT p.d,p.v,p.k,c.b,c.seq FROM ops p JOIN changes c ON c.id=p.id WHERE p.id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);
  if(r==SQLITE_ROW){const void*x=sqlite3_column_blob(q,0);int z=sqlite3_column_bytes(q,0);const unsigned char*key=sqlite3_column_text(q,2);const void*payload=sqlite3_column_blob(q,3);int bytes=sqlite3_column_bytes(q,3);int64_t saved=sqlite3_column_int64(q,1);int same=x&&z==32&&!memcmp(x,d,32)&&key&&!strcmp((const char*)key,k)&&saved>0&&saved-1==expected&&bytes>=0&&(size_t)bytes==n&&(n==0||(payload&&!memcmp(payload,b,n)));if(same){o.version=saved;o.change_sequence=sqlite3_column_int64(q,4);}fin(q);ex(db,"ROLLBACK");o.status=same?ATTO_SQLITE_REPLAYED:ATTO_SQLITE_ID_COLLISION;return o;}fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  int64_t cur=0;r=prep(db,&q,"SELECT v FROM records WHERE k=?1");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_step(q);if(r==SQLITE_ROW)cur=sqlite3_column_int64(q,0);else if(r!=SQLITE_DONE){goto bad;}fin(q);q=0;
  if(cur!=expected){ex(db,"ROLLBACK");o.status=ATTO_SQLITE_CONFLICT;o.version=cur;return o;}int64_t next=cur+1;
+ if(max_pending>0){
+   r=prep(db,&q,"SELECT 1 FROM outbox WHERE acked=0 LIMIT 1 OFFSET ?1");
+   if(r==SQLITE_OK)r=sqlite3_bind_int64(q,1,max_pending-1);
+   if(r==SQLITE_OK)r=sqlite3_step(q);
+   fin(q);q=0;
+   if(r==SQLITE_ROW){ex(db,"ROLLBACK");o.status=ATTO_SQLITE_BACKPRESSURE;return o;}
+   if(r!=SQLITE_DONE)goto bad;
+ }
  r=prep(db,&q,"INSERT INTO records VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=excluded.v,b=excluded.b");if(r==SQLITE_OK)r=bt(q,1,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,2,next);if(r==SQLITE_OK)r=bb(q,3,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  r=prep(db,&q,"INSERT INTO ops VALUES(?1,?2,?3,?4)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bb(q,2,d,32);if(r==SQLITE_OK)r=bt(q,3,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,4,next);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
  r=prep(db,&q,"INSERT INTO changes(id,k,v,b) VALUES(?1,?2,?3,?4)");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=bt(q,2,k);if(r==SQLITE_OK)r=sqlite3_bind_int64(q,3,next);if(r==SQLITE_OK)r=bb(q,4,b,n);if(r==SQLITE_OK)r=sqlite3_step(q);fin(q);q=0;if(r!=SQLITE_DONE)goto bad;
@@ -72,6 +81,13 @@ atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8
  r=prep(db,&q,"SELECT seq FROM changes WHERE id=?1");if(r==SQLITE_OK)r=bt(q,1,id);if(r==SQLITE_OK)r=sqlite3_step(q);if(r!=SQLITE_ROW)goto bad;o.change_sequence=sqlite3_column_int64(q,0);fin(q);
  if(commit_store(db)!=SQLITE_OK){o.status=ATTO_SQLITE_UNKNOWN;return o;}o.status=ATTO_SQLITE_OK;o.version=next;return o;
 bad:fin(q);ex(db,"ROLLBACK");o.status=failure(r);return o;
+}
+atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n){
+ return put_store(s,id,d,k,expected,b,n,0);
+}
+atto_sqlite_result atto_sqlite_put_bounded(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n,int64_t max_pending){
+ if(max_pending<=0){atto_sqlite_result invalid={ATTO_SQLITE_INVALID,0,0};return invalid;}
+ return put_store(s,id,d,k,expected,b,n,max_pending);
 }
 atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store*s,const char*id,const uint8_t digest[32]){
  if(!s||!id||!*id||!digest) return ATTO_SQLITE_INVALID;
