@@ -20,6 +20,14 @@ python3 reference/sqlite-owned-gate-refinement.py "$d/libgate.so"
 python3 reference/sqlite-owner-fence-model.py
 python3 reference/sqlite-snapshot-refinement.py "$d/libgate.so"
 # Linux JDK host profile. Missing JDK is a failed qualification, not a skip.
+# Pin the declared JDK 21 test profile; newer JDK restricted JNI diagnostics
+# require a separate qualification rather than suppressing warnings.
+if [[ -n ${JAVA_HOME_21_X64:-} ]]; then
+  export JAVA_HOME="$JAVA_HOME_21_X64"
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+javac -version 2>&1 | grep -E '^javac 21([.]|$)'
+java -version
 java_home=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 mkdir -p "$d/java"
 javac -Xlint:all -Werror -h "$d/java" -d "$d/java" native/java/SqliteFencedHostV1.java native/java/SqliteFencedHostV1Check.java
