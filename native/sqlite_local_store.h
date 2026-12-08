@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef struct atto_sqlite_store atto_sqlite_store;
-typedef enum { ATTO_SQLITE_OK=0, ATTO_SQLITE_REPLAYED, ATTO_SQLITE_CONFLICT, ATTO_SQLITE_ID_COLLISION, ATTO_SQLITE_NOT_FOUND, ATTO_SQLITE_GAP, ATTO_SQLITE_UNKNOWN, ATTO_SQLITE_INVALID, ATTO_SQLITE_ERROR } atto_sqlite_status;
+typedef enum { ATTO_SQLITE_OK=0, ATTO_SQLITE_REPLAYED, ATTO_SQLITE_CONFLICT, ATTO_SQLITE_ID_COLLISION, ATTO_SQLITE_NOT_FOUND, ATTO_SQLITE_GAP, ATTO_SQLITE_UNKNOWN, ATTO_SQLITE_INVALID, ATTO_SQLITE_ERROR, ATTO_SQLITE_BACKPRESSURE } atto_sqlite_status;
 typedef struct { atto_sqlite_status status; int64_t version; int64_t change_sequence; } atto_sqlite_result;
 typedef struct {
   char *operation_id;
@@ -23,6 +23,10 @@ atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
 /* Volatile, single-owner host reference; OK is not a durable receipt. */
 atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store **);
 void atto_sqlite_close(atto_sqlite_store *);
+/* Replace an explicitly designated disk snapshot using SQLite's backup transaction.
+ * Caller owns both handles exclusively; no live destination writers.
+ * max_pages bounds the single copy attempt; incomplete copies are rolled back. */
+atto_sqlite_status atto_sqlite_snapshot_to_disk(atto_sqlite_store *,atto_sqlite_store *,int max_pages);
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
 void atto_sqlite_free(void *);

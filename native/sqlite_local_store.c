@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-struct atto_sqlite_store { sqlite3 *db; };
+struct atto_sqlite_store { sqlite3 *db; int memory; };
 static int ex(sqlite3*d,const char*q){return sqlite3_exec(d,q,0,0,0);}
 static int prep(sqlite3*d,sqlite3_stmt**s,const char*q){return sqlite3_prepare_v2(d,q,-1,s,0);}
 static int bt(sqlite3_stmt*s,int i,const char*v){return sqlite3_bind_text(s,i,v,-1,SQLITE_TRANSIENT);}
@@ -31,6 +31,7 @@ static atto_sqlite_status open_store(const char*p,atto_sqlite_store**o,int memor
  q=0;if(prep(s->db,&q,"PRAGMA synchronous")!=SQLITE_OK||sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=2){fin(q);goto bad;}fin(q);
  q=0;if(prep(s->db,&q,"PRAGMA foreign_keys")!=SQLITE_OK||sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=1){fin(q);goto bad;}fin(q);
  if(ex(s->db,ddl)!=SQLITE_OK) goto bad;
+ s->memory=memory;
  *o=s;
  return ATTO_SQLITE_OK;
 bad:if(s->db)sqlite3_close_v2(s->db);free(s);return ATTO_SQLITE_ERROR;
@@ -40,6 +41,23 @@ atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store**o){return open_sto
 /* An unknown commit is not proof of rollback. Close/reconcile durable receipts. */
 static int commit_store(sqlite3*db){int r=ex(db,"COMMIT");if(r!=SQLITE_OK&&!sqlite3_get_autocommit(db)) (void)ex(db,"ROLLBACK");return r;}
 void atto_sqlite_close(atto_sqlite_store*s){if(s){sqlite3_close_v2(s->db);free(s);}}
+/* Both handles must be exclusively held by the same caller. Destination is
+ * an explicitly disposable/replacable snapshot store, never a live writer. */
+atto_sqlite_status atto_sqlite_snapshot_to_disk(atto_sqlite_store*source,atto_sqlite_store*destination,int max_pages){
+ if(!source||!destination||source==destination||!source->memory||destination->memory||max_pages<=0)
+   return ATTO_SQLITE_INVALID;
+ if(!sqlite3_get_autocommit(source->db)||!sqlite3_get_autocommit(destination->db))
+   return ATTO_SQLITE_INVALID;
+ sqlite3_backup *backup=sqlite3_backup_init(destination->db,"main",source->db,"main");
+ if(!backup) return ATTO_SQLITE_ERROR;
+ int step=sqlite3_backup_step(backup,max_pages);
+ int finish=sqlite3_backup_finish(backup);
+ if(step==SQLITE_DONE) return finish==SQLITE_OK?ATTO_SQLITE_OK:ATTO_SQLITE_UNKNOWN;
+ /* finish rolls back an incomplete destination backup transaction. */
+ if(finish!=SQLITE_OK) return ATTO_SQLITE_UNKNOWN;
+ if(step==SQLITE_OK||step==SQLITE_BUSY||step==SQLITE_LOCKED) return ATTO_SQLITE_BACKPRESSURE;
+ return ATTO_SQLITE_ERROR;
+}
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n){
  atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
  sqlite3*db=s->db;sqlite3_stmt*q=0;int r=ex(db,"BEGIN IMMEDIATE");if(r!=SQLITE_OK){o.status=failure(r);return o;}
