@@ -5,6 +5,7 @@ on:
       - 'reference/sqlite-*'
       - 'native/sqlite_local_store.*'
       - 'native/sqlite_local_store_test.c'
+      - 'native/sqlite_durable_ack_test.c'
       - 'native/postgres/**'
       - 'docs/local-sqlite-sync-v1.md'
       - '.github/workflows/sqlite-local-host.yml'
@@ -65,6 +66,15 @@ jobs:
         run: node reference/sqlite-durable-push-model.mjs
       - name: Bounded asynchronous sync pump host reference
         run: node reference/sqlite-sync-pump.test.mjs
+      - name: Native durable acknowledgement failure and process death
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack"
+          "$d/ack"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/ack-san"
       - name: Finite native ABI refinement (host, not Atto guest)
         run: |
           set -euo pipefail
