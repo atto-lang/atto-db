@@ -310,9 +310,14 @@ void atto_snapshot_driver_close(atto_sqlite_snapshot_driver*d){
  free(d);}
 }
 
-typedef struct { atto_sqlite_snapshot_driver *driver; uint64_t id; int stopped; } scheduler_slot;
+typedef struct {
+ atto_sqlite_snapshot_driver *driver;
+ uint64_t id,ticket,target,expires;
+ atto_snapshot_wait wait;
+ int stopped;
+} scheduler_slot;
 struct atto_snapshot_scheduler {
- size_t capacity,cursor;int pages;uint64_t now,next;
+ size_t capacity,cursor;int pages;uint64_t now,next,next_ticket;
  scheduler_slot slots[];
 };
 static scheduler_slot *find_slot(atto_snapshot_scheduler*s,uint64_t id){
@@ -326,7 +331,7 @@ atto_sqlite_status atto_snapshot_scheduler_create(size_t capacity,int pages,uint
  if(!capacity||capacity>1024||pages<=0||now==UINT64_MAX)return ATTO_SQLITE_INVALID;
  atto_snapshot_scheduler*s=calloc(1,sizeof(*s)+capacity*sizeof(scheduler_slot));
  if(!s)return ATTO_SQLITE_ERROR;
- s->capacity=capacity;s->pages=pages;s->now=now;s->next=1;*out=s;return ATTO_SQLITE_OK;
+ s->capacity=capacity;s->pages=pages;s->now=now;s->next=1;s->next_ticket=1;*out=s;return ATTO_SQLITE_OK;
 }
 atto_sqlite_status atto_snapshot_scheduler_attach(atto_snapshot_scheduler*s,atto_sqlite_snapshot_driver**owner,uint64_t*id){
  if(!id)return ATTO_SQLITE_INVALID;
@@ -336,19 +341,68 @@ atto_sqlite_status atto_snapshot_scheduler_attach(atto_snapshot_scheduler*s,atto
  if(!d->dynamic_capture||d->copy||d->now>s->now||d->uncertain||d->failed)return ATTO_SQLITE_INVALID;
  if(s->next==UINT64_MAX)return ATTO_SQLITE_BACKPRESSURE;
  for(size_t i=0;i<s->capacity;i++)if(!s->slots[i].driver){
-  s->slots[i]=(scheduler_slot){d,s->next++,0};*id=s->slots[i].id;*owner=NULL;return ATTO_SQLITE_OK;
+  s->slots[i]=(scheduler_slot){.driver=d,.id=s->next++};*id=s->slots[i].id;*owner=NULL;return ATTO_SQLITE_OK;
  }
  return ATTO_SQLITE_BACKPRESSURE;
 }
 static int scheduler_time(atto_snapshot_scheduler*s,uint64_t now){
  if(!s||now<s->now||now==UINT64_MAX)return 0;
- s->now=now;return 1;
+ s->now=now;
+ for(size_t i=0;i<s->capacity;i++){
+  scheduler_slot*x=&s->slots[i];
+  if(x->driver&&x->ticket&&x->wait==SNAP_WAIT_PENDING&&now>=x->expires)x->wait=SNAP_WAIT_EXPIRED;
+ }
+ return 1;
+}
+static void settle_wait(scheduler_slot*x){
+ if(!x->ticket||x->wait!=SNAP_WAIT_PENDING)return;
+ if(x->driver->durable>=x->target)x->wait=SNAP_WAIT_DURABLE;
+ else if(x->driver->uncertain)x->wait=SNAP_WAIT_UNKNOWN;
+ else if(x->driver->failed||x->stopped)x->wait=SNAP_WAIT_FAILED;
+}
+/* A pending ticket requests early service but never bypasses retry backoff.
+ * Its deadline is also a wakeup even if retry is scheduled later. */
+static atto_sqlite_status slot_due(const scheduler_slot*x,uint64_t now,uint64_t*out){
+ atto_sqlite_status r=atto_snapshot_driver_deadline(x->driver,out);
+ if(x->ticket&&x->wait==SNAP_WAIT_PENDING&&!x->driver->uncertain&&!x->driver->failed){
+  uint64_t due=x->driver->retry_at>now?x->driver->retry_at:now;
+  if(due!=UINT64_MAX){*out=due;return ATTO_SQLITE_OK;}
+ }
+ return r;
+}
+atto_sqlite_status atto_snapshot_scheduler_request(atto_snapshot_scheduler*s,uint64_t id,uint64_t now,uint64_t expires,uint64_t*ticket){
+ if(!ticket)return ATTO_SQLITE_INVALID;
+ *ticket=0;
+ scheduler_slot*x=find_slot(s,id);
+ if(!x||x->stopped||expires<=now||expires==UINT64_MAX||!scheduler_time(s,now))return ATTO_SQLITE_INVALID;
+ if(x->ticket||s->next_ticket==UINT64_MAX)return ATTO_SQLITE_BACKPRESSURE;
+ x->ticket=s->next_ticket++;x->target=x->driver->committed;x->expires=expires;x->wait=SNAP_WAIT_PENDING;
+ settle_wait(x);*ticket=x->ticket;return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_snapshot_scheduler_wait(atto_snapshot_scheduler*s,uint64_t id,uint64_t ticket,uint64_t now,atto_snapshot_wait*out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=SNAP_WAIT_FAILED;
+ scheduler_slot*x=find_slot(s,id);
+ if(!x||!ticket||x->ticket!=ticket||!scheduler_time(s,now))return ATTO_SQLITE_INVALID;
+ settle_wait(x);*out=x->wait;return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_snapshot_scheduler_cancel_wait(atto_snapshot_scheduler*s,uint64_t id,uint64_t ticket,uint64_t now){
+ scheduler_slot*x=find_slot(s,id);
+ if(!x||!ticket||x->ticket!=ticket||!scheduler_time(s,now))return ATTO_SQLITE_INVALID;
+ if(x->wait==SNAP_WAIT_PENDING)x->wait=SNAP_WAIT_CANCELLED;
+ return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_snapshot_scheduler_release_wait(atto_snapshot_scheduler*s,uint64_t id,uint64_t ticket){
+ scheduler_slot*x=find_slot(s,id);
+ if(!x||!ticket||x->ticket!=ticket)return ATTO_SQLITE_INVALID;
+ if(x->wait==SNAP_WAIT_PENDING)return ATTO_SQLITE_BACKPRESSURE;
+ x->ticket=0;return ATTO_SQLITE_OK;
 }
 atto_sqlite_result atto_snapshot_scheduler_put(atto_snapshot_scheduler*s,uint64_t id,uint64_t now,const char*op,const uint8_t digest[32],const char*key,int64_t expected,const void*bytes,size_t n){
  scheduler_slot*x=find_slot(s,id);atto_sqlite_result r={ATTO_SQLITE_INVALID,0,0};
  if(!x||!scheduler_time(s,now))return r;
  if(x->stopped){r.status=ATTO_SQLITE_FENCED;return r;}
- return atto_snapshot_driver_put(x->driver,now,op,digest,key,expected,bytes,n);
+ r=atto_snapshot_driver_put(x->driver,now,op,digest,key,expected,bytes,n);settle_wait(x);return r;
 }
 atto_sqlite_status atto_snapshot_scheduler_deadline(const atto_snapshot_scheduler*s,uint64_t*out){
  if(!out)return ATTO_SQLITE_INVALID;
@@ -356,7 +410,8 @@ atto_sqlite_status atto_snapshot_scheduler_deadline(const atto_snapshot_schedule
  uint64_t min=UINT64_MAX;
  for(size_t i=0;i<s->capacity;i++){
   const scheduler_slot*x=&s->slots[i];if(!x->driver||x->stopped)continue;
-  uint64_t due=0;atto_sqlite_status r=atto_snapshot_driver_deadline(x->driver,&due);
+  if(x->ticket&&x->wait==SNAP_WAIT_PENDING&&x->expires<min)min=x->expires;
+  uint64_t due=0;atto_sqlite_status r=slot_due(x,s->now,&due);
   if(r==ATTO_SQLITE_NOT_FOUND)continue;
   if(r!=ATTO_SQLITE_OK){*out=s->now;return ATTO_SQLITE_OK;}
   if(due<min)min=due;
@@ -371,20 +426,20 @@ atto_sqlite_status atto_snapshot_scheduler_turn(atto_snapshot_scheduler*s,uint64
  for(size_t k=0;k<s->capacity;k++){
   size_t i=(s->cursor+k)%s->capacity;scheduler_slot*x=&s->slots[i];
   if(!x->driver||x->stopped)continue;
-  uint64_t due=0;atto_sqlite_status r=atto_snapshot_driver_deadline(x->driver,&due);
+  uint64_t due=0;atto_sqlite_status r=slot_due(x,now,&due);
   if(r==ATTO_SQLITE_NOT_FOUND||(r==ATTO_SQLITE_OK&&due>now))continue;
   out->id=x->id;s->cursor=(i+1)%s->capacity;
   if(r!=ATTO_SQLITE_OK)out->tick=r==ATTO_SQLITE_UNKNOWN?SNAP_UNKNOWN:r==ATTO_SQLITE_BACKPRESSURE?SNAP_EXHAUSTED:SNAP_ERROR;
-  else out->tick=atto_snapshot_driver_tick_adaptive(x->driver,now,0,s->pages,x->driver->capture_limit);
+  else out->tick=atto_snapshot_driver_tick_adaptive(x->driver,now,x->ticket&&x->wait==SNAP_WAIT_PENDING,s->pages,x->driver->capture_limit);
   if(out->tick==SNAP_UNKNOWN||out->tick==SNAP_ERROR||out->tick==SNAP_INVALID||out->tick==SNAP_EXHAUSTED)x->stopped=1;
-  return ATTO_SQLITE_OK;
+  settle_wait(x);return ATTO_SQLITE_OK;
  }
  return ATTO_SQLITE_NOT_FOUND;
 }
 atto_snapshot_tick atto_snapshot_scheduler_cancel(atto_snapshot_scheduler*s,uint64_t id,uint64_t now){
  scheduler_slot*x=find_slot(s,id);
  if(!x||x->stopped||!scheduler_time(s,now))return SNAP_INVALID;
- return atto_snapshot_driver_cancel_copy(x->driver,now);
+ atto_snapshot_tick r=atto_snapshot_driver_cancel_copy(x->driver,now);settle_wait(x);return r;
 }
 atto_sqlite_status atto_snapshot_scheduler_drain(atto_snapshot_scheduler*s,uint64_t id,uint64_t now){
  scheduler_slot*x=find_slot(s,id);if(!x||!scheduler_time(s,now))return ATTO_SQLITE_INVALID;
@@ -395,6 +450,7 @@ atto_sqlite_status atto_snapshot_scheduler_drain(atto_snapshot_scheduler*s,uint6
 atto_sqlite_status atto_snapshot_scheduler_finish(atto_snapshot_scheduler*s,uint64_t id){
  scheduler_slot*x=find_slot(s,id);if(!x)return ATTO_SQLITE_INVALID;
  if(x->stopped)return ATTO_SQLITE_ERROR;
+ if(x->ticket)return ATTO_SQLITE_BACKPRESSURE;
  return atto_snapshot_driver_finish_shutdown(&x->driver);
 }
 atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler*s,uint64_t id){
