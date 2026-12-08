@@ -45,6 +45,7 @@ function verifySnapshot(snapshotState,snapshotStep) {
  let boundary=Object.freeze({...initial,committed:max,durable:max-1n,dirtySince:0n});
  assert(snapshotStep(boundary,{kind:"commit",now:0n}).status==="exhausted","commit exhaustion");
  boundary=Object.freeze({...boundary,next:max});assert(snapshotStep(boundary,{kind:"poll",now:3n}).status==="exhausted","ticket exhaustion");
+ assert(snapshotStep(Object.freeze({...initial,committed:1n,dirtySince:0n,retryAt:max}),{kind:"poll",now:max}).status==="exhausted","terminal clock does not spin");
  return {statesExplored:states,distinctStates:seen.size,transitions:edges,assertions:checks};
 }
 console.log(JSON.stringify(verifySnapshot(snapshotState,snapshotStep)));
