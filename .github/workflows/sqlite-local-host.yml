@@ -47,6 +47,8 @@ jobs:
         run: node reference/sqlite-settlement-model.mjs
       - name: Bounded local-first replication model and mutation controls
         run: node reference/sqlite-replication-model.mjs
+      - name: Finite memory snapshot atomicity and mutation controls
+        run: node reference/sqlite-snapshot-model.mjs
       - name: SQLite transactional adapter (GCC and sanitizers)
         shell: bash
         run: |
