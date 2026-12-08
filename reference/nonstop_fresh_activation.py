@@ -29,7 +29,7 @@ def activate(db, keys, scope, term, candidate, rows, votes, fault=False):
         return 'invalid'
     ballot = (term, candidate, *tip)
     def body():
-        if not protocol_allows(db,term):
+        if not protocol_allows(db,term,keys=keys):
             return 'stale-protocol'
         s, member, current, leader, committed = db.execute('SELECT scope,member,term,leader,committed FROM meta').fetchone()
         if s != scope or term < current:

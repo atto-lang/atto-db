@@ -48,6 +48,7 @@ def migrate(db, scope, member, expected_term, fault=False, *, plan=None, target=
         if plan is not None:
             db.execute('CREATE TABLE upgrade_barrier(id INTEGER PRIMARY KEY CHECK(id=1),plan TEXT NOT NULL,floor INTEGER NOT NULL,released INTEGER NOT NULL CHECK(released IN (0,1)))')
             db.execute('INSERT INTO upgrade_barrier VALUES(1,?,?,0)',(plan,minimum))
+            db.execute('CREATE TABLE upgrade_receipt(id INTEGER PRIMARY KEY CHECK(id=1),receipt TEXT NOT NULL,seal TEXT NOT NULL)')
         return 'migrated'
     try: return tx(db,body)
     except ValueError: return 'invalid-history-or-exhausted'

@@ -48,7 +48,7 @@ def cast(db, key, scope, voter, term, candidate, rows, fault=False):
     except (ValueError, TypeError):
         return None
     def body():
-        if not protocol_allows(db,term):
+        if not protocol_allows(db,term,key=key):
             return False
         s,v,current,leader,committed = db.execute('SELECT scope,member,term,leader,committed FROM meta').fetchone()
         prior = db.execute('SELECT term,candidate,length,tip FROM fresh_vote').fetchone()

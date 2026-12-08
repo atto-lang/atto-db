@@ -66,16 +66,30 @@ def tx(db, fn):
         raise
 
 
-def protocol_allows(db, term):
+def release_seal(key, member, scope, plan, floor, receipt):
+    return hmac.new(key, b'atto/nonstop/upgrade-release/v1\x00'+canonical([member,scope,plan,floor,receipt]), hashlib.sha256).hexdigest()
+
+
+def protocol_allows(db, term, key=None, keys=None):
     barrier_exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upgrade_barrier'").fetchone()
+    receipt_exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upgrade_receipt'").fetchone()
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='protocol_upgrade'").fetchone():
-        return not barrier_exists  # legacy reference until explicit offline migration
+        return not (barrier_exists or receipt_exists)  # legacy reference until explicit offline migration
     policy = db.execute('SELECT version,min_term FROM protocol_upgrade WHERE id=1').fetchone()
     if not (policy and policy[0] == 2 and type(policy[1]) is int and 1 <= policy[1] <= MAX and term >= policy[1]):
         return False
-    if barrier_exists:
-        barrier = db.execute('SELECT floor,released FROM upgrade_barrier WHERE id=1').fetchone()
-        return barrier == (policy[1],1)
+    if barrier_exists or receipt_exists:
+        if not (barrier_exists and receipt_exists): return False
+        barrier = db.execute('SELECT plan,floor,released FROM upgrade_barrier WHERE id=1').fetchone()
+        row = db.execute('SELECT receipt,seal FROM upgrade_receipt WHERE id=1').fetchone()
+        scope, member = db.execute('SELECT scope,member FROM meta').fetchone()
+        local = keys.get(member) if keys is not None else key
+        if not barrier or barrier[1:] != (policy[1],1) or not row or type(local) is not bytes or len(local)<32:
+            return False
+        receipt, seal = row
+        if type(receipt) is not str or len(receipt)>512 or type(seal) is not str or not seal.isascii() or len(seal)!=64:
+            return False
+        return hmac.compare_digest(seal,release_seal(local,member,scope,barrier[0],barrier[1],receipt))
     return True
 
 
@@ -95,7 +109,7 @@ def append(db, key, scope, member, term, leader, index, parent, command, fault=F
     checksum=entry(scope,term,leader,index,parent,command)
     if type(key) is not bytes or len(key)<32: raise ValueError('key')
     def body():
-        if not protocol_allows(db,term): return None
+        if not protocol_allows(db,term,key=key): return None
         if db.execute('SELECT scope,member,term,leader FROM meta').fetchone()!=(scope,member,term,leader): return None
         existing=db.execute('SELECT term,leader,parent,command,digest FROM log WHERE idx=?',(index,)).fetchone()
         if existing:
@@ -112,7 +126,7 @@ def append(db, key, scope, member, term, leader, index, parent, command, fault=F
 def commit(db, keys, scope, term, leader, index, checksum, records, fault=False):
     if type(index) is not int or not 1 <= index <= MAX or type(term) is not int or not 1 <= term <= MAX or leader not in MEMBERS or type(checksum) is not str or len(checksum)!=64 or not quorum(keys,scope,term,leader,index,checksum,records): return 'invalid'
     def body():
-        if not protocol_allows(db,term): return 'stale-protocol'
+        if not protocol_allows(db,term,keys=keys): return 'stale-protocol'
         actual_scope,t,l,committed=db.execute('SELECT scope,term,leader,committed FROM meta').fetchone()
         if (actual_scope,t,l)!=(scope,term,leader): return 'stale'
         row=db.execute('SELECT term,leader,digest FROM log WHERE idx=?',(index,)).fetchone()

@@ -7,7 +7,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from nonstop_log import canonical, connect, tx, append, commit, ZERO, entry
+from nonstop_log import canonical, connect, tx, append, commit, ZERO, entry, release_seal, protocol_allows
 from nonstop_freshness import cast, configure, local_rows
 from nonstop_fresh_activation import activate
 from nonstop_protocol_upgrade import migrate
@@ -25,7 +25,7 @@ def valid_plan(scope, plan, floor):
 
 
 def configured(db):
-    return db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('protocol_upgrade','upgrade_barrier')").fetchone()==(2,)
+    return db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('protocol_upgrade','upgrade_barrier','upgrade_receipt')").fetchone()==(3,)
 
 
 def pending(db, scope, plan, floor):
@@ -55,13 +55,16 @@ def release(db, keys, scope, plan, floor, records, fault=False):
         if type(member) is not str or member not in MEMBERS or member in seen or type(tag) is not str or not tag.isascii() or len(tag)!=64 or not hmac.compare_digest(tag,mac(keys[member],member,scope,plan,floor)):
             return 'invalid'
         seen.add(member)
+    receipt=canonical(sorted(tuple(r) for r in records)).decode('ascii')
     def body():
         if not configured(db): return 'stale'
         if pending(db,scope,plan,floor) is None:
             existing=db.execute('SELECT plan,floor,released FROM upgrade_barrier WHERE id=1').fetchone()
             actual=db.execute('SELECT scope FROM meta').fetchone()
             policy=db.execute('SELECT version,min_term FROM protocol_upgrade WHERE id=1').fetchone()
-            return 'duplicate' if existing==(plan,floor,1) and actual==(scope,) and policy==(2,floor) else 'stale'
+            return 'duplicate' if existing==(plan,floor,1) and actual==(scope,) and policy==(2,floor) and protocol_allows(db,floor,keys=keys) else 'stale'
+        member=db.execute('SELECT member FROM meta').fetchone()[0]
+        db.execute('INSERT INTO upgrade_receipt VALUES(1,?,?)',(receipt,release_seal(keys[member],member,scope,plan,floor,receipt)))
         db.execute('UPDATE upgrade_barrier SET released=1 WHERE id=1')
         if fault: raise RuntimeError('before release commit')
         return 'released'
@@ -94,6 +97,22 @@ class Tests(unittest.TestCase):
         votes=[cast(self.dbs[v],self.keys[v],self.scope,v,3,'a',[]) for v in ('a','b')]
         self.assertEqual(activate(self.dbs['a'],self.keys,self.scope,3,'a',[],votes),'activated')
         self.assertEqual(self.release('a',records),'duplicate')
+    def test_persisted_receipt(self):
+        records=self.all()
+        self.assertEqual(self.release('a',records),'released')
+        db=self.dbs['a']
+        receipt,seal=db.execute('SELECT receipt,seal FROM upgrade_receipt').fetchone()
+        self.assertTrue(protocol_allows(db,3,key=self.keys['a']))
+        self.assertFalse(protocol_allows(db,3,key=self.keys['b']))
+        db.execute("UPDATE upgrade_receipt SET receipt='tampered'")
+        self.assertFalse(protocol_allows(db,3,key=self.keys['a']))
+        self.assertEqual(self.release('a',records),'stale')
+        db.execute('UPDATE upgrade_receipt SET receipt=?,seal=?',(receipt,seal))
+        self.assertTrue(protocol_allows(db,3,keys=self.keys))
+        db.execute('DELETE FROM upgrade_receipt')
+        self.assertFalse(protocol_allows(db,3,key=self.keys['a']))
+        db.execute('DROP TABLE upgrade_barrier')
+        self.assertFalse(protocol_allows(db,3,key=self.keys['a']))
     def test_binding(self):
         records=self.all()
         for args in [(self.scope,'2'*32,self.floor),('other',self.plan,self.floor),(self.scope,self.plan,4)]:
