@@ -20,7 +20,7 @@ def eq(x,y):
     checks+=1
 def stream():return uuid.uuid4().hex.encode()
 with tempfile.TemporaryDirectory() as tmp:
-    for code in range(16):
+    for code in range(64):
         s=stream();pg=p.Authority(s,key,2,1000);sq=a.Authority(f'{tmp}/{code}.db',s,key,2,1000)
         eq(pg.claim(owner),sq.claim(owner))
         actions=[evt(b'a',1),evt(b'a',1,b'y'),evt(b'b',2),evt(b'c',3)]
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
         pg=p.Authority(s,nextkey,2,1000,key_generation=2);sq=a.Authority(sq.path,s,nextkey,2,1000,key_generation=2)
         eq(pg.apply(nextowner,6,actions[0]),sq.apply(nextowner,6,actions[0]))
         eq(pg.rotate_key(key,3),sq.rotate_key(key,3))
-    print('PASS PostgreSQL/SQLite authority differential: 16 traces, '+str(checks)+' assertions')
+    print('PASS PostgreSQL/SQLite authority differential: 64 traces, '+str(checks)+' assertions')
     before=checks;orders={'ok':0,'fenced':0}
     for i in range(16):
         s=stream();pg=p.Authority(s,key,2,1000);eq(pg.claim(owner),'ok')
