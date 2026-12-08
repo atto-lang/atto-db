@@ -6,6 +6,7 @@ on:
       - 'native/sqlite_local_store.*'
       - 'native/sqlite_local_store_test.c'
       - 'native/sqlite_durable_ack_test.c'
+      - 'native/sqlite_owned_gate*'
       - 'native/postgres/**'
       - 'docs/local-sqlite-sync-v1.md'
       - '.github/workflows/sqlite-local-host.yml'
@@ -75,6 +76,15 @@ jobs:
           "$d/ack"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/ack-san"
+      - name: Native owned SQLite gate and cancellation drain
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate"
+          "$d/gate"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/gate-san"
       - name: Finite native ABI refinement (host, not Atto guest)
         run: |
           set -euo pipefail
