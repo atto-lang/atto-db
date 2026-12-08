@@ -14,6 +14,10 @@ MAX_I = (1 << 63) - 1
 MAX_U = (1 << 64) - 1
 MAX_PAYLOAD = 1 << 20
 MAX_TEXT = 4096
+MAX_KEY_GENERATIONS = 1024
+
+def key_commitment(key):
+    return hashlib.sha256(b"AttoSQLiteAuthorityKey/v1\0" + key).digest()
 
 @dataclass(frozen=True)
 class Owner:
@@ -63,18 +67,27 @@ def sign(key, stream, owner, serial, e, sequence):
 
 
 class Authority:
-    def __init__(self, path, stream, key, max_operations=10000, max_bytes=64 << 20):
+    def __init__(self, path, stream, key, max_operations=10000, max_bytes=64 << 20, *, key_generation=1):
         if not text_ok(stream) or type(key) is not bytes or len(key) != 32:
             raise ValueError('invalid trusted configuration')
-        if not positive(max_operations) or not positive(max_bytes):
+        if not positive(max_operations) or not positive(max_bytes) or not positive(key_generation, MAX_KEY_GENERATIONS):
             raise ValueError('invalid retention budgets')
         self.path, self.stream, self.key = path, stream, key
         self.max_operations, self.max_bytes = max_operations, max_bytes
+        self.key_generation = key_generation
+        self.commitment = key_commitment(key)
         with self.transaction() as db:
             db.execute('CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY CHECK(id=1), stream BLOB NOT NULL, max_ops INTEGER NOT NULL, max_bytes INTEGER NOT NULL)')
-            db.execute('INSERT OR IGNORE INTO config VALUES(1,?,?,?)', (stream,max_operations,max_bytes))
+            created = db.execute('INSERT OR IGNORE INTO config VALUES(1,?,?,?)', (stream,max_operations,max_bytes)).rowcount == 1
             if db.execute('SELECT stream,max_ops,max_bytes FROM config WHERE id=1').fetchone() != (stream,max_operations,max_bytes):
                 raise ValueError('database configuration mismatch')
+            db.execute('CREATE TABLE IF NOT EXISTS signing_keys(generation INTEGER PRIMARY KEY CHECK(generation BETWEEN 1 AND 1024), commitment BLOB NOT NULL UNIQUE CHECK(length(commitment)=32))')
+            if created:
+                if key_generation != 1:
+                    raise ValueError('new authority must start at generation 1')
+                db.execute('INSERT INTO signing_keys VALUES(?,?)', (key_generation,self.commitment))
+            if not self.current_key(db):
+                raise ValueError('signing key generation mismatch or unprovisioned legacy database')
             db.execute('CREATE TABLE IF NOT EXISTS fence(id INTEGER PRIMARY KEY CHECK(id=1), tenant INTEGER NOT NULL, actor INTEGER NOT NULL, epoch INTEGER NOT NULL, issuer INTEGER NOT NULL, gate INTEGER NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS records(k BLOB PRIMARY KEY, v INTEGER NOT NULL, b BLOB NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS operations(seq INTEGER PRIMARY KEY AUTOINCREMENT, op BLOB NOT NULL UNIQUE, k BLOB NOT NULL, v INTEGER NOT NULL, d BLOB NOT NULL, b BLOB NOT NULL)')
@@ -99,10 +112,35 @@ class Authority:
         finally:
             db.close()
 
+    def current_key(self, db):
+        row = db.execute('SELECT generation,commitment FROM signing_keys ORDER BY generation DESC LIMIT 1').fetchone()
+        return (row is not None and row[0] == self.key_generation
+                and hmac.compare_digest(row[1], self.commitment))
+
+    def rotate_key(self, new_key, new_generation):
+        """Trusted administrative operation, not an RPC. Reopen with the new key.
+        No mutation of this instance. After a lost reply, reconcile by reopening
+        with the proposed generation/key. Never re-enable a retired key.
+        """
+        if type(new_key) is not bytes or len(new_key) != 32 or not positive(new_generation, MAX_KEY_GENERATIONS):
+            return 'invalid'
+        if new_generation != self.key_generation + 1:
+            return 'invalid'
+        commitment = key_commitment(new_key)
+        with self.transaction() as db:
+            if not self.current_key(db):
+                return 'key_fenced'
+            if db.execute('SELECT 1 FROM signing_keys WHERE commitment=?', (commitment,)).fetchone():
+                return 'key_reuse'
+            db.execute('INSERT INTO signing_keys VALUES(?,?)', (new_generation,commitment))
+        return 'ok'
+
     def claim(self, owner):
         if not isinstance(owner, Owner) or not all(map(positive, owner.values())):
             return 'invalid'
         with self.transaction() as db:
+            if not self.current_key(db):
+                return 'key_fenced'
             old = db.execute('SELECT tenant,actor,epoch,issuer,gate FROM fence WHERE id=1').fetchone()
             if old is not None:
                 if old == owner.values():
@@ -117,6 +155,8 @@ class Authority:
             return Receipt('invalid')
         # SQLite errors escape: caller must treat outcome as UNKNOWN, never an ACK.
         with self.transaction() as db:
+            if not self.current_key(db):
+                return Receipt('key_fenced')
             fence = db.execute('SELECT tenant,actor,epoch,issuer,gate FROM fence WHERE id=1').fetchone()
             if fence != owner.values():
                 return Receipt('fenced')

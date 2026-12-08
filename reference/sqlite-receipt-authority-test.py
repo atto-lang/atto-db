@@ -168,3 +168,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert s.apply(owner,3,a.Event(b'b',b'k',2,digest,b'')).status=='backpressure'
     with sqlite3.connect(s.path) as db: assert db.execute('SELECT count(*) FROM operations').fetchone()==(1,)
 print('PASS exact retained byte cap and signer-unavailable post-commit recovery')
+
+# Native client with the newly provisioned key: a correctly signed old-key
+# receipt must not settle, even for the exact active ticket and operation.
+with tempfile.TemporaryDirectory() as tmp:
+    next_key=bytes(reversed(range(32)));path=tmp+'/remote.db'
+    s=a.Authority(path,stream,key);assert s.claim(owner)=='ok'
+    g=P();assert open_gate(native(owner),owner.gate,(tmp+'/local.db').encode(),C.byref(g))==0
+    result=Result();payload=C.create_string_buffer(b'abc')
+    assert put(g,native(owner),b'op',U8.from_buffer_copy(digest),b'k',0,payload,3,2,10,C.byref(result))==0 and result.status==0
+    t=Ticket();e=Event();assert begin(g,native(owner),10,C.byref(t),C.byref(e))==0
+    r=s.apply(owner,t.serial,event(e));assert r.status=='ok'
+    assert s.rotate_key(next_key,2)=='ok'
+    s2=a.Authority(path,stream,next_key,key_generation=2)
+    out=C.c_int(-1)
+    assert finish(g,native(owner),t,stream,U8.from_buffer_copy(next_key),C.byref(e),r.sequence,U8.from_buffer_copy(r.tag),C.byref(out))==8
+    free(C.byref(e));assert begin(g,native(owner),10,C.byref(t),C.byref(e))==0
+    rr=s2.apply(owner,t.serial,event(e));assert rr.status=='replayed' and rr.sequence==r.sequence
+    assert finish(g,native(owner),t,stream,U8.from_buffer_copy(next_key),C.byref(e),rr.sequence,U8.from_buffer_copy(rr.tag),C.byref(out))==0 and out.value==0
+    free(C.byref(e));assert begin(g,native(owner),10,C.byref(t),C.byref(e))==9
+    close(g,owner)
+print('PASS native client key switch: old-key exact-ticket receipt denied, new-key replay settled')

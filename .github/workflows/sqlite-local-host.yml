@@ -7,6 +7,13 @@ on:
       - 'native/sqlite_local_store_test.c'
       - 'native/sqlite_durable_ack_test.c'
       - 'native/sqlite_owned_gate*'
+      - 'native/sqlite_owner_fence*'
+      - 'native/sqlite_snapshot_identity*'
+      - 'native/sqlite_receipt*'
+      - 'native/cpp/**'
+      - 'native/java/**'
+      - 'reference/sqlite-*'
+      - 'reference/verify-sqlite-owner-fence.sh'
       - 'native/postgres/**'
       - 'docs/local-sqlite-sync-v1.md'
       - '.github/workflows/sqlite-local-host.yml'
@@ -16,7 +23,7 @@ permissions:
 jobs:
   model-and-host:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -85,6 +92,10 @@ jobs:
           "$d/gate"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/gate-san"
+      - name: Persistent ownership, snapshot, authenticated receiver and key rotation qualification
+        run: |
+          set -euo pipefail
+          bash reference/verify-sqlite-owner-fence.sh
       - name: Finite native ABI refinement (host, not Atto guest)
         run: |
           set -euo pipefail

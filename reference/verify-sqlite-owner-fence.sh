@@ -40,3 +40,10 @@ java -cp "$d/java" dev.oreslang.runtime.SqliteReceiptV1Check < "$d/receipt-vecto
 python3 reference/sqlite-receipt-authority-test.py "$d/libreceipt.so"
 python3 reference/sqlite-receipt-authority-model.py
 node reference/sqlite-receipt-v1.test.mjs "$d/receipt-vectors.tsv"
+# Receiver key generation fencing, native key switch and finite safety model.
+python3 reference/sqlite-receipt-key-rotation-test.py
+python3 reference/sqlite-receipt-key-rotation-model.py
+python3 reference/sqlite-key-commitment-vectors.py > "$d/key-vectors.txt"
+javac -Xlint:all -Werror -d "$d/java" native/java/SqliteReceiptV1.java native/java/SqliteKeyCommitmentV1Check.java
+java -cp "$d/java" dev.oreslang.runtime.SqliteKeyCommitmentV1Check < "$d/key-vectors.txt"
+node reference/sqlite-key-commitment-v1.test.mjs "$d/key-vectors.txt"

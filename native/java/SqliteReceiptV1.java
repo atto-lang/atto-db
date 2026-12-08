@@ -35,6 +35,15 @@ public final class SqliteReceiptV1 {
             mac.update(digest); blob(mac,payload); number(mac,sequence); return mac.doFinal();
         } catch (GeneralSecurityException e) { throw new IllegalStateException("HMAC unavailable",e); }
     }
+    /** Compare only to an independently authenticated, persisted key commitment. */
+    public static byte[] keyCommitment(byte[] secret) {
+        if (secret == null || secret.length != 32) throw new IllegalArgumentException("key length");
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update("AttoSQLiteAuthorityKey/v1\0".getBytes(StandardCharsets.US_ASCII));
+            return digest.digest(secret);
+        } catch (GeneralSecurityException e) { throw new IllegalStateException("SHA-256 unavailable", e); }
+    }
     public static boolean matches(byte[] expected, byte[] received) {
         return expected != null && received != null && expected.length == 32 && received.length == 32 && MessageDigest.isEqual(expected, received);
     }
