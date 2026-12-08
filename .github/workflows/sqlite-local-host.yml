@@ -73,6 +73,8 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
       - name: Finite durable push and incarnation model
         run: node reference/sqlite-durable-push-model.mjs
+      - name: Bounded periodic snapshot policy and cancellation drain
+        run: node reference/sqlite-periodic-snapshot-policy.test.mjs
       - name: Bounded asynchronous sync pump host reference
         run: node reference/sqlite-sync-pump.test.mjs
       - name: Native durable acknowledgement failure and process death
