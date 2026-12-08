@@ -24,7 +24,7 @@ export function snapshotStep(s,e) {
   if(s.committed===s.durable)return result(n,"clean");
   if(e.now<s.retryAt)return result(n,"backoff");
   if(s.committed-s.durable<p.threshold&&e.now-s.dirtySince<p.interval)return result(n,"not-due");
-  if(s.next===max)return same("exhausted");
+  if(s.next===max||e.now===max)return same("exhausted");
   n.flight=Object.freeze({incarnation:s.incarnation,id:s.next,cut:s.committed,cancelled:false});n.next++;
   return result(n,"start",n.flight);
  case "cancel":
