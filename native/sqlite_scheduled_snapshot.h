@@ -82,7 +82,11 @@ atto_sqlite_status atto_snapshot_scheduler_finish(atto_snapshot_scheduler *,uint
 /* Explicit loss of volatile writes, including on destroy. */
 atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler *,uint64_t id);
 void atto_snapshot_scheduler_destroy(atto_snapshot_scheduler *);
-/* At most one retained durability ticket per slot. Captures current
+/* Legacy create retains one ticket per slot. Opt-in constructor allows
+ * 1..8 per slot; fixed bounded storage, no per-ticket allocation. */
+#define ATTO_SNAPSHOT_MAX_TICKETS 8
+atto_sqlite_status atto_snapshot_scheduler_create_with_tickets(size_t capacity,size_t tickets_per_slot,int pages,uint64_t now,atto_snapshot_scheduler **);
+/* Each retained durability ticket captures current
  * committed watermark, expiry is exclusive in caller-clock units. Pending
  * tickets force early service but respect retry. Cancellation/expiry do not
  * roll back writes or cancel a copy. Terminal result is retained until release;
