@@ -1,0 +1,26 @@
+#ifndef ATTO_SQLITE_SCHEDULED_SNAPSHOT_H
+#define ATTO_SQLITE_SCHEDULED_SNAPSHOT_H
+#include "sqlite_local_store.h"
+/* Trusted, serialized caller only. The disk path is an exclusive disposable
+ * snapshot, never a live sync store. No background thread or guest binding. */
+typedef struct atto_sqlite_snapshot_driver atto_sqlite_snapshot_driver;
+typedef struct {
+ uint64_t interval, threshold, retry_base, retry_cap;
+ int max_pages;
+ uint64_t max_bytes;
+} atto_sqlite_snapshot_policy;
+typedef enum {
+ SNAP_CLEAN=0,SNAP_NOT_DUE,SNAP_BACKOFF,SNAP_PUBLISHED,SNAP_RETRY,
+ SNAP_UNKNOWN,SNAP_INVALID,SNAP_EXHAUSTED,SNAP_ERROR
+} atto_snapshot_tick;
+typedef struct {
+ uint64_t committed,durable,now,retry_at;
+ int uncertain;
+} atto_snapshot_progress;
+atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
+atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
+atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
+atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
+ /* Explicit close discards any volatile unpersisted writes; no implicit flush. */
+void atto_snapshot_driver_close(atto_sqlite_snapshot_driver *);
+#endif
