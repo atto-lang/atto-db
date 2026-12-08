@@ -22,6 +22,9 @@ typedef struct {
 atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
 /* Volatile, single-owner host reference; OK is not a durable receipt. */
 atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store **);
+/* Exclusive trusted host; main page count only, not total memory. */
+atto_sqlite_status atto_sqlite_set_memory_page_limit(atto_sqlite_store *,int max_pages);
+atto_sqlite_status atto_sqlite_open_memory_limited(int max_pages,atto_sqlite_store **);
 /* Trusted authority only: same tenant/actor, strictly newer positive signed-63 epoch.
  * Local writes and outbox reads/ACKs check the durable fence in their transaction.
  * Unbound legacy clients fail closed after the first claim. */
