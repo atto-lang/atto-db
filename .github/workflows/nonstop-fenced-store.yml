@@ -11,6 +11,8 @@ on:
       - 'reference/nonstop_manifest.py'
       - 'reference/nonstop_voter.py'
       - 'reference/nonstop_log.py'
+      - 'reference/nonstop_freshness.py'
+      - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_log_model.mjs'
       - 'reference/nonstop_certified_fence.py'
       - 'reference/nonstop_certified_fence_model.mjs'
@@ -37,6 +39,8 @@ on:
       - 'reference/nonstop_manifest.py'
       - 'reference/nonstop_voter.py'
       - 'reference/nonstop_log.py'
+      - 'reference/nonstop_freshness.py'
+      - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_log_model.mjs'
       - 'reference/nonstop_certified_fence.py'
       - 'reference/nonstop_certified_fence_model.mjs'
@@ -77,6 +81,8 @@ jobs:
           python3 reference/nonstop_manifest.py
           python3 reference/nonstop_voter.py
           python3 reference/nonstop_log.py
+          python3 reference/nonstop_freshness.py
+          node reference/nonstop_freshness_model.mjs
           node reference/nonstop_log_model.mjs
           python3 reference/nonstop_certified_fence.py
           node reference/nonstop_certified_fence_model.mjs
