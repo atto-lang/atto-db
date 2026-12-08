@@ -20,6 +20,8 @@ on:
       - 'reference/nonstop_upgrade_barrier_model.mjs'
       - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_upgrade_receipt_model.mjs'
+      - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_candidate_attestation_model.mjs'
@@ -58,6 +60,8 @@ on:
       - 'reference/nonstop_upgrade_barrier_model.mjs'
       - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_upgrade_receipt_model.mjs'
+      - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_candidate_attestation_model.mjs'
@@ -110,6 +114,8 @@ jobs:
           node reference/nonstop_upgrade_barrier_model.mjs
           node reference/nonstop_barrier_release_model.mjs
           node reference/nonstop_upgrade_receipt_model.mjs
+          python3 reference/nonstop_generation.py
+          node reference/nonstop_generation_model.mjs
           node reference/nonstop_fresh_activation_model.mjs
           node reference/nonstop_freshness_model.mjs
           node reference/nonstop_candidate_attestation_model.mjs
