@@ -161,10 +161,10 @@ atto_sqlite_status atto_sqlite_restore_memory(atto_sqlite_store*source,int max_p
 /* Bounded restore uses a pinned source read transaction, so the page
  * size/count, fence and copied contents refer to the same SQLite snapshot.
  * Neither the cap nor publication depends on an unpinned preflight read. */
-atto_sqlite_status atto_sqlite_restore_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+static atto_sqlite_status clone_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
  if(!out)return ATTO_SQLITE_INVALID;
  *out=NULL;
- if(!source||source->memory||max_pages<=0||!max_bytes||!sqlite3_get_autocommit(source->db))return ATTO_SQLITE_INVALID;
+ if(!source||max_pages<=0||!max_bytes||!sqlite3_get_autocommit(source->db))return ATTO_SQLITE_INVALID;
  sqlite3*db=source->db;
  int rc=ex(db,"BEGIN");
  if(rc!=SQLITE_OK)return failure(rc);
@@ -214,6 +214,18 @@ done:
  status=rollback_status(db,status);
  if(status!=ATTO_SQLITE_OK){atto_sqlite_close(memory);return status;}
  *out=memory;return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_sqlite_restore_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!source||source->memory)return ATTO_SQLITE_INVALID;
+ return clone_memory_limited(source,max_pages,max_bytes,out);
+}
+atto_sqlite_status atto_snapshot_clone_memory(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!source||!source->memory)return ATTO_SQLITE_INVALID;
+ return clone_memory_limited(source,max_pages,max_bytes,out);
 }
 static atto_sqlite_result put_store(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n,int64_t max_pending,int64_t max_payload_bytes){
  atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
