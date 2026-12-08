@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS atto_authority.ops(
 CREATE OR REPLACE FUNCTION atto_authority.valid_text(b bytea) RETURNS boolean
 LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce(octet_length(b) BETWEEN 1 AND 4096 AND position(decode('00','hex') in b)=0,false) $$;
 CREATE OR REPLACE FUNCTION atto_authority.configure(s bytea,g integer,c bytea,n bigint,b bigint) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE x atto_authority.streams%ROWTYPE; created integer;
 BEGIN
  IF NOT atto_authority.valid_text(s) OR g IS NULL OR g NOT BETWEEN 1 AND 1024 OR c IS NULL OR octet_length(c)<>32 OR n IS NULL OR n<=0 OR b IS NULL OR b<=0 THEN RETURN 'invalid'; END IF;
@@ -44,7 +44,7 @@ BEGIN
  RETURN 'ok';
 END $$;
 CREATE OR REPLACE FUNCTION atto_authority.claim(s bytea,g integer,c bytea,t bigint,a bigint,e bigint,i bigint,j bigint) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE x atto_authority.streams%ROWTYPE;
 BEGIN
  IF t IS NULL OR a IS NULL OR e IS NULL OR i IS NULL OR j IS NULL OR least(t,a,e,i,j)<=0 THEN RETURN 'invalid'; END IF;
@@ -58,7 +58,7 @@ BEGIN
  RETURN 'ok';
 END $$;
 CREATE OR REPLACE FUNCTION atto_authority.rotate(s bytea,g integer,c bytea,ng integer,nc bytea) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE x atto_authority.streams%ROWTYPE;
 BEGIN
  IF g IS NULL OR g NOT BETWEEN 1 AND 1024 OR ng IS NULL OR ng<>g+1 OR ng>1024 OR nc IS NULL OR octet_length(nc)<>32 THEN RETURN 'invalid'; END IF;
@@ -71,7 +71,7 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION atto_authority.apply(s bytea,g integer,c bytea,t bigint,a bigint,e bigint,i bigint,j bigint,
  p_op bytea,p_k bytea,p_v bigint,p_d bytea,p_b bytea)
-RETURNS TABLE(status text,sequence bigint) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $
+RETURNS TABLE(status text,sequence bigint) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE x atto_authority.streams%ROWTYPE; o atto_authority.ops%ROWTYPE; cur bigint; cost bigint; next_seq bigint;
 BEGIN
  IF t IS NULL OR a IS NULL OR e IS NULL OR i IS NULL OR j IS NULL OR least(t,a,e,i,j)<=0 OR
