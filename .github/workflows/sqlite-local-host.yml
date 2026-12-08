@@ -61,6 +61,8 @@ jobs:
           "$d/sqlite-store"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
+      - name: Bounded asynchronous sync pump host reference
+        run: node reference/sqlite-sync-pump.test.mjs
       - name: Finite native ABI refinement (host, not Atto guest)
         run: |
           set -euo pipefail
