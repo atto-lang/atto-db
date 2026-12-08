@@ -44,6 +44,10 @@ atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_dr
  * not total RAM. Synchronous capture, writes allowed BETWEEN disk batches.
  * A live copy must continue in its original mode. */
 atto_snapshot_tick atto_snapshot_driver_tick_isolated(atto_sqlite_snapshot_driver *,uint64_t,int,int,uint64_t extra_bytes);
+/* Dynamic drivers only: fall back to frozen page batches when clone
+ * admission fails, or when starting a new drain copy. Continue the actual
+ * active mode; retry and uncertainty rules are unchanged. No RSS guarantee. */
+atto_snapshot_tick atto_snapshot_driver_tick_adaptive(atto_sqlite_snapshot_driver *,uint64_t,int,int,uint64_t);
 /* Cancel an incomplete copy and roll back its destination; schedule retry. */
 atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver *,uint64_t);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
