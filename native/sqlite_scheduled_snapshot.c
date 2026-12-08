@@ -3,7 +3,7 @@
 #include "sqlite_snapshot_copy_internal.h"
 #include <stdlib.h>
 #include <stdatomic.h>
-struct atto_snapshot_budget { uint64_t limit; _Atomic uint64_t used; };
+struct atto_snapshot_budget { uint64_t limit, persistent_limit; _Atomic uint64_t used, persistent; };
 
 #if defined(__linux__)
 #include <errno.h>
@@ -24,12 +24,13 @@ struct atto_sqlite_snapshot_driver {
  uint64_t now,committed,durable,dirty_since,retry_at,delay;
  int uncertain,draining,failed,lock_fd;
 };
-atto_sqlite_status atto_snapshot_budget_create(uint64_t limit,atto_snapshot_budget**out){
+atto_sqlite_status atto_snapshot_budget_create_headroom(uint64_t limit,uint64_t headroom,atto_snapshot_budget**out){
  if(!out)return ATTO_SQLITE_INVALID;
- *out=NULL;if(!limit)return ATTO_SQLITE_INVALID;
+ *out=NULL;if(!limit||headroom>=limit)return ATTO_SQLITE_INVALID;
  atto_snapshot_budget*b=malloc(sizeof(*b));if(!b)return ATTO_SQLITE_ERROR;
- b->limit=limit;atomic_init(&b->used,0);*out=b;return ATTO_SQLITE_OK;
+ b->limit=limit;b->persistent_limit=limit-headroom;atomic_init(&b->used,0);atomic_init(&b->persistent,0);*out=b;return ATTO_SQLITE_OK;
 }
+atto_sqlite_status atto_snapshot_budget_create(uint64_t limit,atto_snapshot_budget**out){return atto_snapshot_budget_create_headroom(limit,0,out);}
 atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget*b,uint64_t*out){
  if(!out)return ATTO_SQLITE_INVALID;
  *out=0;if(!b)return ATTO_SQLITE_INVALID;
@@ -38,7 +39,7 @@ atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget*b,uint6
 /* The supervisor must quiesce all users before destroying the pool. */
 atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget**owner){
  if(!owner||!*owner)return ATTO_SQLITE_INVALID;
- if(atomic_load(&(*owner)->used))return ATTO_SQLITE_BACKPRESSURE;
+ if(atomic_load(&(*owner)->used)||atomic_load(&(*owner)->persistent))return ATTO_SQLITE_BACKPRESSURE;
  free(*owner);*owner=NULL;return ATTO_SQLITE_OK;
 }
 static int reserve_budget(atto_snapshot_budget*b,uint64_t n){
@@ -47,6 +48,18 @@ static int reserve_budget(atto_snapshot_budget*b,uint64_t n){
  return 1;
 }
 static void release_budget(atto_snapshot_budget*b,uint64_t n){(void)atomic_fetch_sub(&b->used,n);}
+/* Permanent reservations are charged against a separate ceiling first.
+ * Transient capture reservations can use the full shared ceiling. A failed
+ * second CAS admission refunds the provisional persistent charge. */
+static int reserve_persistent(atto_snapshot_budget*b,uint64_t n){
+ uint64_t used=atomic_load(&b->persistent);
+ do{if(n>b->persistent_limit-used)return 0;}while(!atomic_compare_exchange_weak(&b->persistent,&used,used+n));
+ if(reserve_budget(b,n))return 1;
+ (void)atomic_fetch_sub(&b->persistent,n);return 0;
+}
+static void release_persistent(atto_snapshot_budget*b,uint64_t n){
+ release_budget(b,n);(void)atomic_fetch_sub(&b->persistent,n);
+}
 /* Release only after the private image has been destroyed. All driver
  * operations are serialized, including this helper. */
 static void release_capture(atto_sqlite_snapshot_driver*d){
@@ -124,9 +137,9 @@ atto_sqlite_status atto_snapshot_driver_open_budgeted(const char*path,atto_sqlit
  *out=NULL;
  if(!b||!path||!valid(p)||now==UINT64_MAX||capture_bytes>UINT64_MAX-p.max_bytes)return ATTO_SQLITE_INVALID;
  uint64_t total=p.max_bytes+capture_bytes;
- if(!reserve_budget(b,total))return ATTO_SQLITE_BACKPRESSURE;
+ if(!reserve_persistent(b,total))return ATTO_SQLITE_BACKPRESSURE;
  atto_sqlite_status rc=atto_snapshot_driver_open_exclusive(path,p,now,out);
- if(rc!=ATTO_SQLITE_OK){release_budget(b,total);return rc;}
+ if(rc!=ATTO_SQLITE_OK){release_persistent(b,total);return rc;}
  (*out)->budget=b;(*out)->reserved=total;(*out)->capture_limit=capture_bytes;return ATTO_SQLITE_OK;
 }
 /* Unlike fixed headroom, this reserves only the live image at open.
@@ -293,6 +306,6 @@ void atto_snapshot_driver_close(atto_sqlite_snapshot_driver*d){
 #if defined(__linux__)
  if(d->lock_fd>=0)(void)close(d->lock_fd);
 #endif
- if(d->budget)release_budget(d->budget,d->reserved);
+ if(d->budget)release_persistent(d->budget,d->reserved);
  free(d);}
 }
