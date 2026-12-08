@@ -61,6 +61,13 @@ jobs:
           "$d/sqlite-store"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
+      - name: Finite native ABI refinement (host, not Atto guest)
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c -lsqlite3 -o "$d/libatto_sqlite.so"
+          python3 reference/sqlite-abi-refinement.py "$d/libatto_sqlite.so"
       - name: PostgreSQL 17 replication receiver integration assertions
         run: |
           set -euo pipefail
