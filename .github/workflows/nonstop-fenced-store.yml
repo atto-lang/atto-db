@@ -1,0 +1,27 @@
+name: NonStop fenced SQLite reference
+on:
+  pull_request:
+    paths:
+      - 'reference/nonstop_fenced_store.py'
+      - '.github/workflows/nonstop-fenced-store.yml'
+  push:
+    paths:
+      - 'reference/nonstop_fenced_store.py'
+      - '.github/workflows/nonstop-fenced-store.yml'
+permissions:
+  contents: read
+jobs:
+  local-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and test
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 reference/nonstop_fenced_store.py
