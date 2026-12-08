@@ -21,6 +21,13 @@ atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_p
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
+/* Absolute deadline in caller clock units. NOT_FOUND means disarm;
+ * BACKPRESSURE means deadline unrepresentable, not a successful flush. */
+atto_sqlite_status atto_snapshot_driver_deadline(const atto_sqlite_snapshot_driver *,uint64_t *);
+ /* Shutdown fences new puts; dirty work must drain via tick, respecting backoff.
+  * Finish closes and nulls the handle only when all admitted work is durable. */
+atto_sqlite_status atto_snapshot_driver_begin_shutdown(atto_sqlite_snapshot_driver *,uint64_t);
+atto_sqlite_status atto_snapshot_driver_finish_shutdown(atto_sqlite_snapshot_driver **);
  /* Explicit close discards any volatile unpersisted writes; no implicit flush. */
 void atto_snapshot_driver_close(atto_sqlite_snapshot_driver *);
 #endif
