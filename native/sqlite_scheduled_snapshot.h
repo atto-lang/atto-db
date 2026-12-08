@@ -31,6 +31,10 @@ atto_sqlite_status atto_snapshot_budget_create(uint64_t,atto_snapshot_budget **)
 atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget *,uint64_t *);
 atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget **);
 atto_sqlite_status atto_snapshot_driver_open_budgeted(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_bytes,atto_sqlite_snapshot_driver **);
+/* Dynamic mode reserves only live capacity at open. Each isolated capture
+ * reserves extra_bytes until completion, cancellation, or teardown.
+ * Retry on pool contention; the active capture budget cannot change. */
+atto_sqlite_status atto_snapshot_driver_open_dynamic(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_limit,atto_sqlite_snapshot_driver **);
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
 /* One bounded page batch per invocation; source writes are backpressured
