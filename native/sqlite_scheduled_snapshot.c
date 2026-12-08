@@ -318,7 +318,7 @@ typedef struct {
  int stopped;
 } scheduler_slot;
 struct atto_snapshot_scheduler {
- size_t capacity,cursor,tickets_per_slot;int pages;uint64_t now,next,next_ticket;
+ size_t capacity,cursor,tickets_per_slot,receipt_cursor;int pages;uint64_t now,next,next_ticket;
  scheduler_slot slots[];
 };
 static scheduler_slot *find_slot(atto_snapshot_scheduler*s,uint64_t id){
@@ -486,4 +486,27 @@ atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler*s,uint6
 }
 void atto_snapshot_scheduler_destroy(atto_snapshot_scheduler*s){
  if(s){for(size_t i=0;i<s->capacity;i++)atto_snapshot_driver_close(s->slots[i].driver);free(s);}
+}
+
+/* Receipt copies are non-destructive. A supervisor acknowledges successful
+ * delivery using release_wait. Unacknowledged receipts may be returned again.
+ * Independent cursor prevents low-index retained receipts starving others. */
+atto_sqlite_status atto_snapshot_scheduler_collect(atto_snapshot_scheduler*s,uint64_t now,atto_snapshot_receipt*out,size_t capacity,size_t*count){
+ if(!count)return ATTO_SQLITE_INVALID;
+ *count=0;
+ if(!s||!out||!capacity||capacity>ATTO_SNAPSHOT_MAX_RECEIPT_BATCH||!scheduler_time(s,now))return ATTO_SQLITE_INVALID;
+ const size_t total=s->capacity*s->tickets_per_slot;
+ const size_t start=s->receipt_cursor;
+ for(size_t k=0;k<total;k++){
+  size_t i=(start+k)%total;
+  scheduler_slot*x=&s->slots[i/s->tickets_per_slot];
+  if(!x->driver)continue;
+  const wait_slot*w=&x->waits[i%s->tickets_per_slot];
+  if(!w->ticket||w->wait==SNAP_WAIT_PENDING)continue;
+  out[*count]=(atto_snapshot_receipt){.id=x->id,.ticket=w->ticket,.target=w->target,.outcome=w->wait};
+  (*count)++;
+  s->receipt_cursor=(i+1)%total;
+  if(*count==capacity)break;
+ }
+ return *count?ATTO_SQLITE_OK:ATTO_SQLITE_NOT_FOUND;
 }
