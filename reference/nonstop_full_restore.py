@@ -81,10 +81,12 @@ def restore(db, raw, fault=None):
         elif prior and (prior[0] > epoch or prior[2] > version or (prior[0] == epoch and prior[1] != owner)):
             result = 'rollback'
         else:
-            old_rows = db.execute('SELECT command,delta,version,value FROM receipt WHERE actor=? ORDER BY version', (actor,)).fetchall()
-            old_outbox = db.execute('SELECT command FROM outbox WHERE actor=? ORDER BY command', (actor,)).fetchall()
+            old_rows = db.execute('SELECT command,delta,version,value FROM receipt WHERE actor=? ORDER BY version LIMIT 65', (actor,)).fetchall()
+            old_outbox = db.execute('SELECT command FROM outbox WHERE actor=? ORDER BY command LIMIT 65', (actor,)).fetchall()
             # Committed history must remain a prefix even when authority advances.
-            if prior and (len(old_rows) != prior[2] or prior[3] != sum(r[1] for r in old_rows) or old_outbox != sorted((r[0],) for r in old_rows) or old_rows != [tuple(r) for r in receipts[:prior[2]]]):
+            if not prior and (old_rows or old_outbox):
+                result = 'conflict'
+            elif prior and (len(old_rows) != prior[2] or prior[3] != sum(r[1] for r in old_rows) or old_outbox != sorted((r[0],) for r in old_rows) or old_rows != [tuple(r) for r in receipts[:prior[2]]] or digest(encode([actor, prior[0], prior[1], prior[3], old_rows, [r[0] for r in old_outbox]])) != prior[4]):
                 result = 'conflict'
             elif prior and prior[:3] == (epoch, owner, version):
                 result = 'duplicate' if prior[4] == checksum else 'conflict'
@@ -165,6 +167,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(restore(self.a,self.first),'installed')
         self.a.execute("DELETE FROM outbox WHERE actor='a'")
         self.assertEqual(restore(self.b,self.first),'conflict')
+
+    def test_orphaned_receipt_and_bad_prior_digest(self):
+        self.a.execute("INSERT INTO receipt VALUES('a','x',1,1,1)")
+        old = self.state()
+        self.assertEqual(restore(self.b,self.first),'conflict')
+        self.assertEqual(self.state(),old)
+        self.a.execute("DELETE FROM receipt")
+        self.assertEqual(restore(self.a,self.first),'installed')
+        self.a.execute("UPDATE projection SET digest='wrong'")
+        self.authorize(self.second)
+        old = self.state()
+        self.assertEqual(restore(self.b,self.second),'conflict')
+        self.assertEqual(self.state(),old)
 
     def test_bad_image(self):
         for raw in (self.first+b' ', b'null', b'['*2000+b']'*2000, b'x'*(MAX_BYTES+1), encode(['a',True,'p',0,[],[]])):
