@@ -9,7 +9,7 @@ int main(void){
  assert(atto_sqlite_set_memory_page_limit(s,1)==ATTO_SQLITE_BACKPRESSURE);
  unsigned char d[32]={0};void *big=calloc(1,1048576);assert(big);
  atto_sqlite_result r=atto_sqlite_put(s,"large",d,"key",0,big,1048576);
- free(big);assert(r.status!=ATTO_SQLITE_OK && r.status!=ATTO_SQLITE_REPLAYED);
+ free(big);assert(r.status==ATTO_SQLITE_BACKPRESSURE);
  int64_t version=0;void *payload=NULL;size_t length=0;
  assert(atto_sqlite_get(s,"key",&version,&payload,&length)==ATTO_SQLITE_NOT_FOUND);
  const char small[]="ok";r=atto_sqlite_put(s,"small",d,"key",0,small,2);
