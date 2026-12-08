@@ -15,6 +15,7 @@ on:
       - 'reference/sqlite-*'
       - 'reference/verify-sqlite-owner-fence.sh'
       - 'native/postgres/**'
+      - 'reference/postgres-receipt-*'
       - 'docs/local-sqlite-sync-v1.md'
       - '.github/workflows/sqlite-local-host.yml'
   workflow_dispatch:
@@ -108,6 +109,11 @@ jobs:
           set -euo pipefail
           psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.sql
           psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.test.sql
+      - name: PostgreSQL durable receipt authority and SQLite differential
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/002-receipt-authority.sql
+          python3 reference/postgres-receipt-authority-test.py
       - name: Native host smoke tests (not guest or power-loss evidence)
         shell: bash
         run: |
