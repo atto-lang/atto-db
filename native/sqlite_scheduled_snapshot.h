@@ -28,6 +28,11 @@ atto_sqlite_status atto_snapshot_driver_open_exclusive(const char *,atto_sqlite_
  * must outlive all users, including in-flight opens. Destroy only quiescent.
  * Not RSS, allocator, journal, temp or page-cache accounting. */
 atto_sqlite_status atto_snapshot_budget_create(uint64_t,atto_snapshot_budget **);
+/* Opt-in permanent reservation ceiling = limit - headroom. Fixed live +
+ * capture reservations count as permanent. Dynamic capture may use the
+ * full pool. Headroom is shared, not a per-actor guarantee or FIFO queue.
+ * Pool must outlive all in-flight operations; usage is total charged bytes. */
+atto_sqlite_status atto_snapshot_budget_create_headroom(uint64_t limit,uint64_t headroom,atto_snapshot_budget **);
 atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget *,uint64_t *);
 atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget **);
 atto_sqlite_status atto_snapshot_driver_open_budgeted(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_bytes,atto_sqlite_snapshot_driver **);
