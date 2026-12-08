@@ -5,6 +5,7 @@ on:
       - 'reference/nonstop_fenced_store.py'
       - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_checkpoint_test.py'
+      - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_atomic_history.mjs'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
@@ -13,6 +14,7 @@ on:
       - 'reference/nonstop_fenced_store.py'
       - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_checkpoint_test.py'
+      - 'reference/nonstop_strict_checkpoint.py'
       - 'reference/nonstop_atomic_history.mjs'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
@@ -35,6 +37,7 @@ jobs:
           python3 reference/nonstop_fenced_store.py
           python3 reference/nonstop_process_test.py
           python3 reference/nonstop_checkpoint_test.py
+          python3 reference/nonstop_strict_checkpoint.py
           node reference/nonstop_atomic_history.mjs
       - name: Verify SMT obligation ledger
         run: |
