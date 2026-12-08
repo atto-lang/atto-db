@@ -3,11 +3,13 @@ on:
   pull_request:
     paths:
       - 'reference/nonstop_fenced_store.py'
+      - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
   push:
     paths:
       - 'reference/nonstop_fenced_store.py'
+      - 'reference/nonstop_process_test.py'
       - 'reference/nonstop_fencing.smt2'
       - '.github/workflows/nonstop-fenced-store.yml'
 permissions:
@@ -27,6 +29,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 reference/nonstop_fenced_store.py
+          python3 reference/nonstop_process_test.py
       - name: Verify SMT obligation ledger
         run: |
           sudo apt-get update
