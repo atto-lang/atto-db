@@ -4,6 +4,7 @@ on:
     paths:
       - 'reference/sqlite-*'
       - 'native/sqlite_local_store.*'
+      - 'native/sqlite_local_store_test.c'
       - 'native/postgres/**'
       - 'docs/local-sqlite-sync-v1.md'
       - '.github/workflows/sqlite-local-host.yml'

@@ -20,6 +20,8 @@ typedef struct {
   size_t payload_length;
 } atto_sqlite_snapshot_row;
 atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
+/* Volatile, single-owner host reference; OK is not a durable receipt. */
+atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store **);
 void atto_sqlite_close(atto_sqlite_store *);
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);

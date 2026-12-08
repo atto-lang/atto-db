@@ -10,7 +10,10 @@ int main(void){
  const uint8_t a[32]={1,2,3},b[32]={4,5,6};atto_sqlite_store*s=0;
  assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
  atto_sqlite_result r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_OK&&r.version==1&&r.change_sequence==1);
- r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED);
+ r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED&&r.version==1&&r.change_sequence==1);
+ assert(atto_sqlite_put(s,"op1",a,"other",0,"one",4).status==ATTO_SQLITE_ID_COLLISION);
+ assert(atto_sqlite_put(s,"op1",a,"doc",1,"one",4).status==ATTO_SQLITE_ID_COLLISION);
+ assert(atto_sqlite_put(s,"op1",a,"doc",0,"bad",4).status==ATTO_SQLITE_ID_COLLISION);
  r=atto_sqlite_put(s,"op1",b,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_ID_COLLISION);
  int64_t read_version=0;void *read_payload=0;size_t read_length=0;
  assert(atto_sqlite_get(s,"doc",&read_version,&read_payload,&read_length)==ATTO_SQLITE_OK);
@@ -28,6 +31,8 @@ int main(void){
  r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_OK);
  r=atto_sqlite_apply_remote(s,1,"r1",a,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_REPLAYED);
  r=atto_sqlite_apply_remote(s,1,"r1",b,"remote",1,"value",6);assert(r.status==ATTO_SQLITE_ID_COLLISION);
+ assert(atto_sqlite_apply_remote(s,1,"r1",a,"other",1,"value",6).status==ATTO_SQLITE_ID_COLLISION);
+ assert(atto_sqlite_apply_remote(s,1,"r1",a,"remote",2,"value",6).status==ATTO_SQLITE_ID_COLLISION);
  atto_sqlite_close(s);assert(atto_sqlite_open(p,&s)==ATTO_SQLITE_OK);
  assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==1);
 atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
@@ -44,5 +49,19 @@ atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
  assert(atto_sqlite_get_remote(s,"snap-doc",&rv,&rb,&rn)==ATTO_SQLITE_NOT_FOUND);
 
  r=atto_sqlite_put(s,"op1",a,"doc",0,"one",4);assert(r.status==ATTO_SQLITE_REPLAYED);
- atto_sqlite_close(s);unlink(p);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
+ atto_sqlite_close(s);unlink(p);
+ assert(atto_sqlite_open_memory(&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put(s,"empty",a,"empty",0,NULL,0).status==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put(s,"empty",a,"empty",0,NULL,0).status==ATTO_SQLITE_REPLAYED);
+ assert(atto_sqlite_get(s,"empty",&read_version,&read_payload,&read_length)==ATTO_SQLITE_OK);
+ assert(read_version==1&&read_length==0);atto_sqlite_free(read_payload);
+ assert(atto_sqlite_apply_remote(s,1,"empty-remote",b,"empty",1,NULL,0).status==ATTO_SQLITE_OK);
+ assert(atto_sqlite_get_remote(s,"empty",&rv,&rb,&rn)==ATTO_SQLITE_OK&&rn==0);atto_sqlite_free(rb);
+ assert(atto_sqlite_install_snapshot(s,INT64_MAX,NULL,0)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_apply_remote(s,INT64_MAX,"overflow",a,"other",1,NULL,0).status==ATTO_SQLITE_GAP);
+ assert(atto_sqlite_get_remote_cursor(s,&c)==ATTO_SQLITE_OK&&c==INT64_MAX);
+ atto_sqlite_close(s);
+ assert(atto_sqlite_open_memory(&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_get(s,"empty",&read_version,&read_payload,&read_length)==ATTO_SQLITE_NOT_FOUND);
+ atto_sqlite_close(s);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
 }
