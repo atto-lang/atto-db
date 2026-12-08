@@ -69,6 +69,8 @@ def tx(db, fn):
 def activate(db, keys, scope, term, leader, votes):
     if not certificate(keys,scope,term,leader,votes): return 'invalid'
     def body():
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fresh_vote'").fetchone():
+            return 'fresh-certificate-required'
         row=db.execute('SELECT scope,term,leader FROM meta').fetchone()
         if row[0]!=scope or term<row[1] or (term==row[1] and leader!=row[2]): return 'stale'
         if term==row[1]: return 'duplicate'
