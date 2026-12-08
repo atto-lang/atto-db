@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef struct atto_sqlite_store atto_sqlite_store;
-typedef enum { ATTO_SQLITE_OK=0, ATTO_SQLITE_REPLAYED, ATTO_SQLITE_CONFLICT, ATTO_SQLITE_ID_COLLISION, ATTO_SQLITE_NOT_FOUND, ATTO_SQLITE_GAP, ATTO_SQLITE_UNKNOWN, ATTO_SQLITE_INVALID, ATTO_SQLITE_ERROR, ATTO_SQLITE_BACKPRESSURE } atto_sqlite_status;
+typedef enum { ATTO_SQLITE_OK=0, ATTO_SQLITE_REPLAYED, ATTO_SQLITE_CONFLICT, ATTO_SQLITE_ID_COLLISION, ATTO_SQLITE_NOT_FOUND, ATTO_SQLITE_GAP, ATTO_SQLITE_UNKNOWN, ATTO_SQLITE_INVALID, ATTO_SQLITE_ERROR, ATTO_SQLITE_BACKPRESSURE, ATTO_SQLITE_FENCED } atto_sqlite_status;
 typedef struct { atto_sqlite_status status; int64_t version; int64_t change_sequence; } atto_sqlite_result;
 typedef struct {
   char *operation_id;
@@ -22,6 +22,10 @@ typedef struct {
 atto_sqlite_status atto_sqlite_open(const char *, atto_sqlite_store **);
 /* Volatile, single-owner host reference; OK is not a durable receipt. */
 atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store **);
+/* Trusted authority only: same tenant/actor, strictly newer positive signed-63 epoch.
+ * Local writes and outbox reads/ACKs check the durable fence in their transaction.
+ * Unbound legacy clients fail closed after the first claim. */
+atto_sqlite_status atto_sqlite_claim_owner(atto_sqlite_store *,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 void atto_sqlite_close(atto_sqlite_store *);
 /* Replace an explicitly designated disk snapshot using SQLite's backup transaction.
  * Caller owns both handles exclusively; no live destination writers.
@@ -44,7 +48,11 @@ atto_sqlite_status atto_sqlite_next_durable_outbox(atto_sqlite_store *,atto_sqli
 atto_sqlite_status atto_sqlite_ack_durable_head(atto_sqlite_store *,const atto_sqlite_outbox_event *,int64_t remote_sequence);
 void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *);
 atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store *,const char *,const uint8_t[32]);
+/* Equal cursor accepts exact row-set replay without erasing inbox receipts.
+ * Bounded variant limits input row count and total key + payload bytes;
+ * limits exclude SQLite overhead and transport decode allocations. */
 atto_sqlite_status atto_sqlite_install_snapshot(atto_sqlite_store *,int64_t,const atto_sqlite_snapshot_row *,size_t);
+atto_sqlite_status atto_sqlite_install_snapshot_bounded(atto_sqlite_store *,int64_t,const atto_sqlite_snapshot_row *,size_t,size_t max_rows,size_t max_bytes);
 atto_sqlite_status atto_sqlite_get_remote(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
 atto_sqlite_status atto_sqlite_get_remote_cursor(atto_sqlite_store *,int64_t *);
 atto_sqlite_result atto_sqlite_apply_remote(atto_sqlite_store *,int64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);

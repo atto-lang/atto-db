@@ -42,13 +42,15 @@ atto_gate_status atto_gate_open(atto_sqlite_owner o,uint64_t id,const char *path
     if(!o.tenant||!o.actor||!o.incarnation||!o.issuer||!id||!path||!*path)return GATE_INVALID;
     atto_sqlite_gate *g=calloc(1,sizeof(*g));if(!g)return GATE_STORE;
     if(atto_sqlite_open(path,&g->store)!=ATTO_SQLITE_OK){free(g);return GATE_STORE;}
+    atto_sqlite_status claim=atto_sqlite_claim_owner(g->store,o.tenant,o.actor,o.incarnation,o.issuer,id);
+    if(claim!=ATTO_SQLITE_OK){atto_sqlite_close(g->store);free(g);return claim==ATTO_SQLITE_FENCED?GATE_STALE:claim==ATTO_SQLITE_INVALID?GATE_INVALID:GATE_STORE;}
     g->owner=o;g->gate_id=id;g->next=1;*out=g;return GATE_OK;
 }
 atto_gate_status atto_gate_put(atto_sqlite_gate *g,atto_sqlite_owner o,const char *id,const uint8_t d[32],const char *key,int64_t v,const void *p,size_t n,int64_t count,int64_t bytes,atto_sqlite_result *out) {
     if(!out)return GATE_INVALID;
     *out=(atto_sqlite_result){ATTO_SQLITE_INVALID,0,0};
     atto_gate_status s=live(g,o);if(s!=GATE_OK)return s;
-    *out=atto_sqlite_put_limited(g->store,id,d,key,v,p,n,count,bytes);return GATE_OK;
+    *out=atto_sqlite_put_limited(g->store,id,d,key,v,p,n,count,bytes);return out->status==ATTO_SQLITE_FENCED?GATE_STALE:GATE_OK;
 }
 atto_gate_status atto_gate_begin(atto_sqlite_gate *g,atto_sqlite_owner o,size_t max,atto_sqlite_ticket *t,atto_sqlite_outbox_event *e) {
     if(!t||!e||!max)return GATE_INVALID;
@@ -57,7 +59,7 @@ atto_gate_status atto_gate_begin(atto_sqlite_gate *g,atto_sqlite_owner o,size_t 
     if(g->flight)return GATE_BUSY;
     if(g->next==UINT64_MAX)return GATE_EXHAUSTED;
     atto_sqlite_status rc=atto_sqlite_next_durable_outbox(g->store,&g->pending,max);
-    if(rc!=ATTO_SQLITE_OK)return rc==ATTO_SQLITE_NOT_FOUND?GATE_IDLE:rc==ATTO_SQLITE_BACKPRESSURE?GATE_PRESSURE:GATE_STORE;
+    if(rc!=ATTO_SQLITE_OK)return rc==ATTO_SQLITE_NOT_FOUND?GATE_IDLE:rc==ATTO_SQLITE_BACKPRESSURE?GATE_PRESSURE:rc==ATTO_SQLITE_FENCED?GATE_STALE:GATE_STORE;
     if(!copy_event(e,&g->pending)){atto_sqlite_free_outbox_event(&g->pending);return GATE_STORE;}
     g->flight=g->next++;g->cancelled=0;*t=(atto_sqlite_ticket){g->gate_id,g->flight};return GATE_OK;
 }
@@ -70,7 +72,7 @@ atto_gate_status atto_gate_finish(atto_sqlite_gate *g,atto_sqlite_owner o,atto_s
     atto_gate_status s=ticket(g,o,t);if(s!=GATE_OK)return s;
     if(g->retired||g->cancelled)s=GATE_CANCELLED;
     else if(!same_event(&g->pending,receipt)||seq<=0)s=GATE_INVALID;
-    else {*out=atto_sqlite_ack_durable_head(g->store,&g->pending,seq);s=GATE_OK;}
+    else {*out=atto_sqlite_ack_durable_head(g->store,&g->pending,seq);s=*out==ATTO_SQLITE_FENCED?GATE_STALE:GATE_OK;}
     g->flight=0;atto_sqlite_free_outbox_event(&g->pending);return s;
 }
 atto_gate_status atto_gate_retire(atto_sqlite_gate *g,atto_sqlite_owner o) {
