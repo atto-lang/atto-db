@@ -15,6 +15,7 @@ on:
       - 'reference/nonstop_fresh_activation.py'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
+      - 'reference/nonstop_candidate_attestation_model.mjs'
       - 'reference/nonstop_log_model.mjs'
       - 'reference/nonstop_certified_fence.py'
       - 'reference/nonstop_certified_fence_model.mjs'
@@ -45,6 +46,7 @@ on:
       - 'reference/nonstop_fresh_activation.py'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
+      - 'reference/nonstop_candidate_attestation_model.mjs'
       - 'reference/nonstop_log_model.mjs'
       - 'reference/nonstop_certified_fence.py'
       - 'reference/nonstop_certified_fence_model.mjs'
@@ -89,6 +91,7 @@ jobs:
           python3 reference/nonstop_fresh_activation.py
           node reference/nonstop_fresh_activation_model.mjs
           node reference/nonstop_freshness_model.mjs
+          node reference/nonstop_candidate_attestation_model.mjs
           node reference/nonstop_log_model.mjs
           python3 reference/nonstop_certified_fence.py
           node reference/nonstop_certified_fence_model.mjs
