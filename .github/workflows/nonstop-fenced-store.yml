@@ -21,6 +21,8 @@ on:
       - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_upgrade_receipt_model.mjs'
       - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_effect.py'
+      - 'reference/nonstop_generation_effect_model.mjs'
       - 'reference/nonstop_generation_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
@@ -61,6 +63,8 @@ on:
       - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_upgrade_receipt_model.mjs'
       - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_effect.py'
+      - 'reference/nonstop_generation_effect_model.mjs'
       - 'reference/nonstop_generation_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
@@ -115,6 +119,8 @@ jobs:
           node reference/nonstop_barrier_release_model.mjs
           node reference/nonstop_upgrade_receipt_model.mjs
           python3 reference/nonstop_generation.py
+          python3 reference/nonstop_generation_effect.py
+          node reference/nonstop_generation_effect_model.mjs
           node reference/nonstop_generation_model.mjs
           node reference/nonstop_fresh_activation_model.mjs
           node reference/nonstop_freshness_model.mjs
