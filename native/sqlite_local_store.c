@@ -15,6 +15,7 @@ static const char *ddl=
 "CREATE TABLE IF NOT EXISTS ops(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),k TEXT NOT NULL,v INTEGER NOT NULL);"
 "CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE REFERENCES ops(id),k TEXT NOT NULL,v INTEGER NOT NULL,b BLOB NOT NULL);"
 "CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY REFERENCES ops(id),acked INTEGER NOT NULL DEFAULT 0 CHECK(acked IN(0,1)));"
+"CREATE TABLE IF NOT EXISTS sync_ack(id TEXT PRIMARY KEY REFERENCES outbox(id),seq INTEGER NOT NULL UNIQUE CHECK(seq>0));"
 "CREATE INDEX IF NOT EXISTS outbox_ack_idx ON outbox(acked);"
 "CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,d BLOB NOT NULL CHECK(length(d)=32),seq INTEGER NOT NULL UNIQUE,k TEXT NOT NULL,v INTEGER NOT NULL);"
 "CREATE TABLE IF NOT EXISTS inbox_payload(id TEXT PRIMARY KEY REFERENCES inbox(id) ON DELETE CASCADE,b BLOB NOT NULL);"
@@ -255,8 +256,8 @@ atto_sqlite_status atto_sqlite_get(atto_sqlite_store *store, const char *key,
 }
 void atto_sqlite_free(void *value) { free(value); }
 
-atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *store,
-    atto_sqlite_outbox_event *event) {
+static atto_sqlite_status next_outbox(atto_sqlite_store *store,
+    atto_sqlite_outbox_event *event, size_t max_bytes) {
     if (!store || !event) return ATTO_SQLITE_INVALID;
     memset(event, 0, sizeof(*event));
     const char *sql =
@@ -273,6 +274,7 @@ atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *store,
     int digest_length = sqlite3_column_bytes(stmt, 1);
     const unsigned char *key = sqlite3_column_text(stmt, 2);
     int payload_length = sqlite3_column_bytes(stmt, 4);
+    if (payload_length < 0 || (size_t)payload_length > max_bytes) { fin(stmt); return ATTO_SQLITE_BACKPRESSURE; }
     const void *payload = sqlite3_column_blob(stmt, 4);
     if (!id || !key || !digest || digest_length != 32 || payload_length < 0) {
         fin(stmt); return ATTO_SQLITE_ERROR;
@@ -290,6 +292,71 @@ atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *store,
     fin(stmt);
     return ATTO_SQLITE_OK;
 }
+
+atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *s, atto_sqlite_outbox_event *e) {
+    return next_outbox(s,e,SIZE_MAX);
+}
+atto_sqlite_status atto_sqlite_next_durable_outbox(atto_sqlite_store *s, atto_sqlite_outbox_event *e,size_t max_bytes) {
+    if (!e) return ATTO_SQLITE_INVALID;
+    memset(e,0,sizeof(*e));
+    if (!s || s->memory || max_bytes==0) return ATTO_SQLITE_INVALID;
+    return next_outbox(s,e,max_bytes);
+}
+/* Trusted owner has verified stream, complete receipt and incarnation.
+ * This reference DB is dedicated to one remote stream. No network await here. */
+atto_sqlite_status atto_sqlite_ack_durable_head(atto_sqlite_store *s,const atto_sqlite_outbox_event *e,int64_t seq) {
+    if (!s || s->memory || !e || !e->operation_id || !*e->operation_id ||
+        !e->record_key || !*e->record_key || e->version<=0 || seq<=0 ||
+        (!e->payload && e->payload_length) || e->payload_length>(size_t)INT_MAX)
+        return ATTO_SQLITE_INVALID;
+    sqlite3 *db=s->db; sqlite3_stmt *q=NULL;
+    if(ex(db,"BEGIN IMMEDIATE")!=SQLITE_OK) return ATTO_SQLITE_ERROR;
+    atto_sqlite_status status=ATTO_SQLITE_ERROR;
+    int rc=prep(db,&q,"SELECT p.d,c.k,c.v,c.b,o.acked,a.seq,c.seq,(SELECT min(c2.seq) FROM outbox o2 JOIN changes c2 USING(id) WHERE o2.acked=0) FROM outbox o JOIN ops p USING(id) JOIN changes c USING(id) LEFT JOIN sync_ack a USING(id) WHERE o.id=?1");
+    if(rc==SQLITE_OK) rc=bt(q,1,e->operation_id);
+    if(rc==SQLITE_OK) rc=sqlite3_step(q);
+    if(rc==SQLITE_DONE){status=ATTO_SQLITE_NOT_FOUND;goto done;}
+    if(rc!=SQLITE_ROW)goto done;
+    const void *digest=sqlite3_column_blob(q,0);
+    const unsigned char *key=sqlite3_column_text(q,1);
+    int n=sqlite3_column_bytes(q,3);
+    const void *payload=sqlite3_column_blob(q,3);
+    if(!digest || sqlite3_column_bytes(q,0)!=32 || memcmp(digest,e->request_digest,32) ||
+       !key || strcmp((const char*)key,e->record_key) || sqlite3_column_int64(q,2)!=e->version ||
+       n<0 || (size_t)n!=e->payload_length || (n && (!payload || memcmp(payload,e->payload,(size_t)n)))) {
+       status=ATTO_SQLITE_ID_COLLISION;goto done;
+    }
+    if(sqlite3_column_int(q,4)){
+       status=sqlite3_column_type(q,5)==SQLITE_INTEGER && sqlite3_column_int64(q,5)==seq
+          ?ATTO_SQLITE_REPLAYED:ATTO_SQLITE_ID_COLLISION;goto done;
+    }
+    if(sqlite3_column_type(q,5)!=SQLITE_NULL || sqlite3_column_type(q,7)!=SQLITE_INTEGER ||
+       sqlite3_column_int64(q,6)!=sqlite3_column_int64(q,7)){status=ATTO_SQLITE_GAP;goto done;}
+    fin(q);q=NULL;
+    rc=prep(db,&q,"SELECT 1 FROM sync_ack WHERE seq>=?1 LIMIT 1");
+    if(rc==SQLITE_OK)rc=sqlite3_bind_int64(q,1,seq);
+    if(rc==SQLITE_OK)rc=sqlite3_step(q);
+    if(rc==SQLITE_ROW){status=ATTO_SQLITE_GAP;goto done;}
+    if(rc!=SQLITE_DONE)goto done;
+    fin(q);q=NULL;
+    rc=prep(db,&q,"INSERT INTO sync_ack VALUES(?1,?2)");
+    if(rc==SQLITE_OK)rc=bt(q,1,e->operation_id);
+    if(rc==SQLITE_OK)rc=sqlite3_bind_int64(q,2,seq);
+    if(rc==SQLITE_OK)rc=sqlite3_step(q);
+    if(rc!=SQLITE_DONE)goto done;
+    fin(q);q=NULL;
+    rc=prep(db,&q,"UPDATE outbox SET acked=1 WHERE id=?1 AND acked=0");
+    if(rc==SQLITE_OK)rc=bt(q,1,e->operation_id);
+    if(rc==SQLITE_OK)rc=sqlite3_step(q);
+    if(rc!=SQLITE_DONE || sqlite3_changes(db)!=1)goto done;
+    fin(q);
+    return commit_store(db)==SQLITE_OK?ATTO_SQLITE_OK:ATTO_SQLITE_UNKNOWN;
+done:
+    fin(q);
+    if(ex(db,"ROLLBACK")!=SQLITE_OK) return ATTO_SQLITE_UNKNOWN;
+    return status;
+}
+
 void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *event) {
     if (!event) return;
     free(event->operation_id);

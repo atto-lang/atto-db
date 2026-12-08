@@ -37,6 +37,11 @@ atto_sqlite_result atto_sqlite_put_limited(atto_sqlite_store *,const char *,cons
 atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
 void atto_sqlite_free(void *);
 atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *,atto_sqlite_outbox_event *);
+/* Disk-only bounded pending read. The caller must serialize ownership. */
+atto_sqlite_status atto_sqlite_next_durable_outbox(atto_sqlite_store *,atto_sqlite_outbox_event *,size_t max_bytes);
+/* Trusted verified receipt, dedicated remote stream; atomic oldest-head settlement.
+ * Do not mix legacy ACK or replace an active sync store with a stale snapshot. */
+atto_sqlite_status atto_sqlite_ack_durable_head(atto_sqlite_store *,const atto_sqlite_outbox_event *,int64_t remote_sequence);
 void atto_sqlite_free_outbox_event(atto_sqlite_outbox_event *);
 atto_sqlite_status atto_sqlite_ack_outbox(atto_sqlite_store *,const char *,const uint8_t[32]);
 atto_sqlite_status atto_sqlite_install_snapshot(atto_sqlite_store *,int64_t,const atto_sqlite_snapshot_row *,size_t);

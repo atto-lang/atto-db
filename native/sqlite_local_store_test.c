@@ -107,5 +107,35 @@ atto_sqlite_snapshot_row snap_rows[1]={{"snap-doc",7,"snapshot",9}};
  assert(atto_sqlite_put_limited(s,"fourth",b,"k",3,"z",1,3,3).status==ATTO_SQLITE_BACKPRESSURE);
  assert(atto_sqlite_ack_outbox(s,"second",b)==ATTO_SQLITE_OK);
  assert(atto_sqlite_put_limited(s,"fourth",b,"k",3,"z",1,3,3).status==ATTO_SQLITE_OK);
- atto_sqlite_close(s);puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen");return 0;
+
+ assert(atto_sqlite_next_durable_outbox(s,&event,10)==ATTO_SQLITE_INVALID);
+ atto_sqlite_close(s);
+ char durable_path[]="/tmp/atto-durable-XXXXXX";fd=mkstemp(durable_path);assert(fd>=0);close(fd);
+ assert(atto_sqlite_open(durable_path,&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put(s,"d1",a,"key",0,"abc",3).status==ATTO_SQLITE_OK);
+ assert(atto_sqlite_put(s,"d2",b,"key",1,"d",1).status==ATTO_SQLITE_OK);
+ assert(atto_sqlite_next_durable_outbox(s,&event,2)==ATTO_SQLITE_BACKPRESSURE&&event.payload==NULL);
+ assert(atto_sqlite_next_durable_outbox(s,&event,3)==ATTO_SQLITE_OK);
+ assert(strcmp(event.operation_id,"d1")==0);
+ atto_sqlite_outbox_event wrong=event;
+ wrong.operation_id="d2";wrong.record_key="key";wrong.version=2;wrong.payload=(void*)"d";wrong.payload_length=1;memcpy(wrong.request_digest,b,32);
+ assert(atto_sqlite_ack_durable_head(s,&wrong,2)==ATTO_SQLITE_GAP);
+ wrong=event;wrong.payload=(void*)"bad";
+ assert(atto_sqlite_ack_durable_head(s,&wrong,1)==ATTO_SQLITE_ID_COLLISION);
+ wrong=event;wrong.version=2;
+ assert(atto_sqlite_ack_durable_head(s,&wrong,1)==ATTO_SQLITE_ID_COLLISION);
+ assert(atto_sqlite_ack_durable_head(s,&event,10)==ATTO_SQLITE_OK);
+ atto_sqlite_close(s);assert(atto_sqlite_open(durable_path,&s)==ATTO_SQLITE_OK);
+ assert(atto_sqlite_ack_durable_head(s,&event,10)==ATTO_SQLITE_REPLAYED);
+ assert(atto_sqlite_ack_durable_head(s,&event,11)==ATTO_SQLITE_ID_COLLISION);
+ atto_sqlite_free_outbox_event(&event);
+ assert(atto_sqlite_next_durable_outbox(s,&event,1)==ATTO_SQLITE_OK&&strcmp(event.operation_id,"d2")==0);
+ assert(atto_sqlite_ack_durable_head(s,&event,9)==ATTO_SQLITE_GAP);
+ assert(atto_sqlite_ack_durable_head(s,&event,10)==ATTO_SQLITE_GAP);
+ assert(atto_sqlite_ack_durable_head(s,&event,12)==ATTO_SQLITE_OK);
+ atto_sqlite_free_outbox_event(&event);
+ assert(atto_sqlite_next_durable_outbox(s,&event,1)==ATTO_SQLITE_NOT_FOUND);
+ atto_sqlite_close(s);unlink(durable_path);
+ puts("PASS SQLite local store: atomic outbox, receipt replay, CAS, inbox cursor, reopen, durable ACK");return 0;
+
 }
