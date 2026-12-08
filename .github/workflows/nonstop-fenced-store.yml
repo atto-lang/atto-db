@@ -9,6 +9,8 @@ on:
       - 'reference/nonstop_install.py'
       - 'reference/nonstop_full_restore.py'
       - 'reference/nonstop_manifest.py'
+      - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_voter_model.mjs'
       - 'reference/nonstop_manifest_interop.py'
       - 'reference/nonstop_manifest_model.mjs'
       - 'reference/nonstop_full_restore_crash.py'
@@ -29,6 +31,8 @@ on:
       - 'reference/nonstop_install.py'
       - 'reference/nonstop_full_restore.py'
       - 'reference/nonstop_manifest.py'
+      - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_voter_model.mjs'
       - 'reference/nonstop_manifest_interop.py'
       - 'reference/nonstop_manifest_model.mjs'
       - 'reference/nonstop_full_restore_crash.py'
@@ -63,6 +67,8 @@ jobs:
           python3 reference/nonstop_install.py
           python3 reference/nonstop_full_restore.py
           python3 reference/nonstop_manifest.py
+          python3 reference/nonstop_voter.py
+          node reference/nonstop_voter_model.mjs
           python3 reference/nonstop_manifest_interop.py
           node reference/nonstop_manifest_model.mjs
           python3 reference/nonstop_full_restore_crash.py
