@@ -67,10 +67,16 @@ def tx(db, fn):
 
 
 def protocol_allows(db, term):
+    barrier_exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upgrade_barrier'").fetchone()
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='protocol_upgrade'").fetchone():
-        return True  # legacy reference until explicit offline migration
+        return not barrier_exists  # legacy reference until explicit offline migration
     policy = db.execute('SELECT version,min_term FROM protocol_upgrade WHERE id=1').fetchone()
-    return bool(policy and policy[0] == 2 and type(policy[1]) is int and 1 <= policy[1] <= MAX and term >= policy[1])
+    if not (policy and policy[0] == 2 and type(policy[1]) is int and 1 <= policy[1] <= MAX and term >= policy[1]):
+        return False
+    if barrier_exists:
+        barrier = db.execute('SELECT floor,released FROM upgrade_barrier WHERE id=1').fetchone()
+        return barrier == (policy[1],1)
+    return True
 
 
 def activate(db, keys, scope, term, leader, votes):

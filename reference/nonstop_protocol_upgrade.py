@@ -1,6 +1,7 @@
 """Offline v1-to-v2 upgrade of a local replica. Old binaries must be stopped.
 No mixed-binary rolling upgrade, network barrier, or hardware durability claim.
 """
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,9 @@ from nonstop_fresh_activation import activate
 from nonstop_voter import MAX, MEMBERS
 
 
-def migrate(db, scope, member, expected_term, fault=False):
+def migrate(db, scope, member, expected_term, fault=False, *, plan=None, target=None):
+    if (plan is None) != (target is None) or (plan is not None and (type(plan) is not str or not re.fullmatch(r'[0-9a-f]{32}',plan) or type(target) is not int or not 1 <= target <= MAX)):
+        return 'invalid-plan'
     if type(expected_term) is not int or not 0 <= expected_term <= MAX or member not in MEMBERS:
         return 'invalid'
     def body():
@@ -20,6 +23,9 @@ def migrate(db, scope, member, expected_term, fault=False):
         _,_,current,_,committed = row
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='protocol_upgrade'").fetchone():
             policy=db.execute('SELECT version,min_term FROM protocol_upgrade WHERE id=1').fetchone()
+            exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upgrade_barrier'").fetchone()
+            barrier=db.execute('SELECT plan,floor FROM upgrade_barrier WHERE id=1').fetchone() if exists else None
+            if (exists and barrier!=(plan,target)) or (not exists and plan is not None): return 'plan-conflict'
             return 'duplicate' if policy and policy[0]==2 and 1<=policy[1]<=MAX and current>=policy[1]-1 else 'invalid-policy'
         if current != expected_term:
             return 'stale'
@@ -31,12 +37,17 @@ def migrate(db, scope, member, expected_term, fault=False):
         # Raise to roll back even DDL on invalid pre-upgrade metadata.
         if floor>=MAX: raise ValueError('term exhausted')
         if not 0<=committed<=len(histories): raise ValueError('bad watermark')
-        validate(scope,floor+1,member,histories)
+        if target is not None and target<=floor: raise ValueError('unsafe target')
+        minimum=target if target is not None else floor+1
+        validate(scope,minimum,member,histories)
         db.execute('DELETE FROM fresh_vote')
         db.execute('DELETE FROM fresh_activation')
-        db.execute("UPDATE meta SET term=?,leader=''",(floor,))
+        db.execute("UPDATE meta SET term=?,leader=''",(minimum-1,))
         if fault: raise RuntimeError('before policy publication')
-        db.execute('INSERT INTO protocol_upgrade VALUES(1,2,?)',(floor+1,))
+        db.execute('INSERT INTO protocol_upgrade VALUES(1,2,?)',(minimum,))
+        if plan is not None:
+            db.execute('CREATE TABLE upgrade_barrier(id INTEGER PRIMARY KEY CHECK(id=1),plan TEXT NOT NULL,floor INTEGER NOT NULL,released INTEGER NOT NULL CHECK(released IN (0,1)))')
+            db.execute('INSERT INTO upgrade_barrier VALUES(1,?,?,0)',(plan,minimum))
         return 'migrated'
     try: return tx(db,body)
     except ValueError: return 'invalid-history-or-exhausted'
