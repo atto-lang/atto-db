@@ -114,6 +114,7 @@ jobs:
           set -euo pipefail
           psql -v ON_ERROR_STOP=1 -f native/postgres/002-receipt-authority.sql
           python3 reference/postgres-receipt-authority-test.py
+          python3 reference/postgres-receipt-role-test.py
           d=$(mktemp -d)
           trap 'rm -rf "$d"' EXIT
           cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_receipt_auth.c -lsqlite3 -lcrypto -o "$d/libreceipt.so"
