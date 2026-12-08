@@ -65,4 +65,21 @@ atto_sqlite_status atto_snapshot_driver_begin_shutdown(atto_sqlite_snapshot_driv
 atto_sqlite_status atto_snapshot_driver_finish_shutdown(atto_sqlite_snapshot_driver **);
  /* Explicit close discards any volatile unpersisted writes; no implicit flush. */
 void atto_snapshot_driver_close(atto_sqlite_snapshot_driver *);
+/* Serialized supervisor-owned reference. IDs are scoped to one scheduler
+ * lifetime, never reused. Attach transfers ownership only on success.
+ * A successful turn services at most one eligible driver, one page batch.
+ * No runtime timer registration or wall-time guarantee. */
+typedef struct atto_snapshot_scheduler atto_snapshot_scheduler;
+typedef struct { uint64_t id; atto_snapshot_tick tick; } atto_snapshot_turn;
+atto_sqlite_status atto_snapshot_scheduler_create(size_t capacity,int pages,uint64_t now,atto_snapshot_scheduler **);
+atto_sqlite_status atto_snapshot_scheduler_attach(atto_snapshot_scheduler *,atto_sqlite_snapshot_driver **,uint64_t *id);
+atto_sqlite_result atto_snapshot_scheduler_put(atto_snapshot_scheduler *,uint64_t id,uint64_t now,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
+atto_sqlite_status atto_snapshot_scheduler_turn(atto_snapshot_scheduler *,uint64_t now,atto_snapshot_turn *);
+atto_sqlite_status atto_snapshot_scheduler_deadline(const atto_snapshot_scheduler *,uint64_t *);
+atto_snapshot_tick atto_snapshot_scheduler_cancel(atto_snapshot_scheduler *,uint64_t id,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_drain(atto_snapshot_scheduler *,uint64_t id,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_finish(atto_snapshot_scheduler *,uint64_t id);
+/* Explicit loss of volatile writes, including on destroy. */
+atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler *,uint64_t id);
+void atto_snapshot_scheduler_destroy(atto_snapshot_scheduler *);
 #endif
