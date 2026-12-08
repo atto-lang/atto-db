@@ -6,6 +6,7 @@ on:
       - 'native/sqlite_local_store.*'
       - 'native/sqlite_local_store_test.c'
       - 'native/sqlite_page_cap*'
+      - 'native/sqlite_scheduled_snapshot*'
       - 'native/sqlite_durable_ack_test.c'
       - 'native/sqlite_owned_gate*'
       - 'native/sqlite_owner_fence*'
@@ -92,6 +93,15 @@ jobs:
           "$d/restore"
           cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_page_cap_restore_test.c -lsqlite3 -o "$d/restore-san"
           ASAN_OPTIONS=detect_leaks=1 "$d/restore-san"
+      - name: Native scheduled snapshot driver
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_test.c -lsqlite3 -o "$d/driver"
+          "$d/driver"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_test.c -lsqlite3 -o "$d/driver-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/driver-san"
       - name: SQLite main page cap and rollback witness
         run: |
           set -euo pipefail
