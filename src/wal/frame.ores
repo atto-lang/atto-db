@@ -13,7 +13,8 @@ define module wal_frame as
   end
 
   fnc valid_bytes(borrow List<int> input): bool {
-    for (const byte of input) {
+    for (let i = 0; i < input.length; i++) {
+      let int byte = input.get(i);
       if byte < 0 || byte > 255; then return false; fi
     }
     return true;
@@ -106,8 +107,8 @@ define module wal_frame as
     append_u32(borrow! mut output, operation_id);
     append_u16(borrow! mut output, key.length);
     append_u16(borrow! mut output, value.length);
-    for (const b of key) { output.add(b); }
-    for (const b of value) { output.add(b); }
+    for (let i = 0; i < key.length; i++) { output.add(key.get(i)); }
+    for (let i = 0; i < value.length; i++) { output.add(value.get(i)); }
     // End the immutable header/payload read before handing out a mut loan.
     let int payload_length = output.length;
     append_checksum(borrow! mut output, payload_length);
