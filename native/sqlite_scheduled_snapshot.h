@@ -18,6 +18,10 @@ typedef struct {
  int uncertain;
 } atto_snapshot_progress;
 atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
+/* Linux opt-in: advisory directory-inode ownership, absolute path under a
+ * private directory owned by euid. One cooperating driver per directory.
+ * No nonparticipating writers, path replacement, or fork with live handles. */
+atto_sqlite_status atto_snapshot_driver_open_exclusive(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
