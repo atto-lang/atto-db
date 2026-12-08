@@ -39,9 +39,8 @@ int main(void){
  assert(atto_snapshot_driver_tick_adaptive(x,1,1,1,UNIT)==SNAP_COPYING);usage(3*UNIT);
  assert(atto_snapshot_driver_put(x,1,"b",dg,"b",0,"x",1).status==ATTO_SQLITE_OK);
  atto_snapshot_driver_close(y);usage(2*UNIT);
- /* Fixed two-unit open passes persistent ceiling but fails total ceiling.
-  * A one-unit dynamic open immediately afterwards must succeed. */
- atto_sqlite_snapshot_driver_close(x);usage(0);
+ /* Verify fixed capture headroom counts against the persistent ceiling. */
+ atto_snapshot_driver_close(x);usage(0);
  assert(atto_snapshot_driver_open_budgeted(paths[0],p,0,b,UNIT,&x)==ATTO_SQLITE_OK);usage(2*UNIT);
  assert(atto_snapshot_driver_open_dynamic(paths[1],p,0,b,UNIT,&y)==ATTO_SQLITE_BACKPRESSURE&&!y);
  atto_snapshot_driver_close(x);usage(0);
