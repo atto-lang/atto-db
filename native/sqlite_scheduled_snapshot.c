@@ -2,6 +2,9 @@
 #include "sqlite_scheduled_snapshot.h"
 #include "sqlite_snapshot_copy_internal.h"
 #include <stdlib.h>
+#include <stdatomic.h>
+struct atto_snapshot_budget { uint64_t limit; _Atomic uint64_t used; };
+
 #if defined(__linux__)
 #include <errno.h>
 #include <fcntl.h>
@@ -14,10 +17,35 @@ struct atto_sqlite_snapshot_driver {
  atto_sqlite_store *disk,*memory,*capture;
  atto_snapshot_copy *copy;
  uint64_t cut;
+ atto_snapshot_budget *budget;
+ uint64_t reserved,capture_limit;
  atto_sqlite_snapshot_policy p;
  uint64_t now,committed,durable,dirty_since,retry_at,delay;
  int uncertain,draining,failed,lock_fd;
 };
+atto_sqlite_status atto_snapshot_budget_create(uint64_t limit,atto_snapshot_budget**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;if(!limit)return ATTO_SQLITE_INVALID;
+ atto_snapshot_budget*b=malloc(sizeof(*b));if(!b)return ATTO_SQLITE_ERROR;
+ b->limit=limit;atomic_init(&b->used,0);*out=b;return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget*b,uint64_t*out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=0;if(!b)return ATTO_SQLITE_INVALID;
+ *out=atomic_load(&b->used);return ATTO_SQLITE_OK;
+}
+/* The supervisor must quiesce all users before destroying the pool. */
+atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget**owner){
+ if(!owner||!*owner)return ATTO_SQLITE_INVALID;
+ if(atomic_load(&(*owner)->used))return ATTO_SQLITE_BACKPRESSURE;
+ free(*owner);*owner=NULL;return ATTO_SQLITE_OK;
+}
+static int reserve_budget(atto_snapshot_budget*b,uint64_t n){
+ uint64_t used=atomic_load(&b->used);
+ do{if(n>b->limit-used)return 0;}while(!atomic_compare_exchange_weak(&b->used,&used,used+n));
+ return 1;
+}
+static void release_budget(atto_snapshot_budget*b,uint64_t n){(void)atomic_fetch_sub(&b->used,n);}
 static uint64_t sat_add(uint64_t a,uint64_t b){return a>UINT64_MAX-b?UINT64_MAX:a+b;}
 static int valid(atto_sqlite_snapshot_policy p){
  return p.interval&&p.threshold&&p.retry_base&&p.retry_cap>=p.retry_base&&p.max_pages>0&&p.max_bytes;
@@ -81,6 +109,18 @@ done:
 #else
  (void)p;(void)now;return ATTO_SQLITE_INVALID;
 #endif
+}
+/* Reserve worst-case main image capacity BEFORE opening either store.
+ * Capture headroom remains reserved until teardown, even when idle. */
+atto_sqlite_status atto_snapshot_driver_open_budgeted(const char*path,atto_sqlite_snapshot_policy p,uint64_t now,atto_snapshot_budget*b,uint64_t capture_bytes,atto_sqlite_snapshot_driver**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!b||!path||!valid(p)||now==UINT64_MAX||capture_bytes>UINT64_MAX-p.max_bytes)return ATTO_SQLITE_INVALID;
+ uint64_t total=p.max_bytes+capture_bytes;
+ if(!reserve_budget(b,total))return ATTO_SQLITE_BACKPRESSURE;
+ atto_sqlite_status rc=atto_snapshot_driver_open_exclusive(path,p,now,out);
+ if(rc!=ATTO_SQLITE_OK){release_budget(b,total);return rc;}
+ (*out)->budget=b;(*out)->reserved=total;(*out)->capture_limit=capture_bytes;return ATTO_SQLITE_OK;
 }
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver*d,uint64_t now,const char*id,const uint8_t digest[32],const char*key,int64_t expected,const void*data,size_t bytes){
  atto_sqlite_result r={ATTO_SQLITE_INVALID,0,0};
@@ -171,7 +211,7 @@ atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_dr
 /* Capture itself is synchronous, bounded by page/byte admission; subsequent
  * disk batches use only the immutable private image. */
 atto_snapshot_tick atto_snapshot_driver_tick_isolated(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages,uint64_t extra_bytes){
- if(!extra_bytes)return SNAP_INVALID;
+ if(!extra_bytes||!d||(d->budget&&extra_bytes>d->capture_limit))return SNAP_INVALID;
  return tick_copy(d,now,force,pages,1,extra_bytes);
 }
 atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver*d,uint64_t now){
@@ -218,5 +258,6 @@ void atto_snapshot_driver_close(atto_sqlite_snapshot_driver*d){
 #if defined(__linux__)
  if(d->lock_fd>=0)(void)close(d->lock_fd);
 #endif
+ if(d->budget)release_budget(d->budget,d->reserved);
  free(d);}
 }
