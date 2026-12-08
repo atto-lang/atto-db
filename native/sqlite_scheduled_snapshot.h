@@ -11,7 +11,7 @@ typedef struct {
 } atto_sqlite_snapshot_policy;
 typedef enum {
  SNAP_CLEAN=0,SNAP_NOT_DUE,SNAP_BACKOFF,SNAP_PUBLISHED,SNAP_RETRY,
- SNAP_UNKNOWN,SNAP_INVALID,SNAP_EXHAUSTED,SNAP_ERROR
+ SNAP_UNKNOWN,SNAP_INVALID,SNAP_EXHAUSTED,SNAP_ERROR,SNAP_COPYING
 } atto_snapshot_tick;
 typedef struct {
  uint64_t committed,durable,now,retry_at;
@@ -24,6 +24,11 @@ atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_p
 atto_sqlite_status atto_snapshot_driver_open_exclusive(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
+/* One bounded page batch per invocation; source writes are backpressured
+ * while a copy is live. Caller yields between batches. Not a wall-time bound. */
+atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_driver *,uint64_t,int,int);
+/* Cancel an incomplete copy and roll back its destination; schedule retry. */
+atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver *,uint64_t);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
 /* Absolute deadline in caller clock units. NOT_FOUND means disarm;
  * BACKPRESSURE means deadline unrepresentable, not a successful flush. */
