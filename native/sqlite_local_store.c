@@ -1,4 +1,5 @@
 #include "sqlite_local_store.h"
+#include "sqlite_page_cap.h"
 #include <sqlite3.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -42,6 +43,23 @@ bad:if(s->db)sqlite3_close_v2(s->db);free(s);return ATTO_SQLITE_ERROR;
 }
 atto_sqlite_status atto_sqlite_open(const char*p,atto_sqlite_store**o){return open_store(p,o,0);}
 atto_sqlite_status atto_sqlite_open_memory(atto_sqlite_store**o){return open_store(":memory:",o,1);}
+/* Main database pages only. Trusted, exclusive host ownership required. */
+atto_sqlite_status atto_sqlite_set_memory_page_limit(atto_sqlite_store*s,int max_pages){
+ if(!s||!s->memory||max_pages<=0||!sqlite3_get_autocommit(s->db))return ATTO_SQLITE_INVALID;
+ int rc=atto_page_cap(s->db,max_pages);
+ return rc==SQLITE_OK?ATTO_SQLITE_OK:((rc&255)==SQLITE_FULL?ATTO_SQLITE_BACKPRESSURE:ATTO_SQLITE_ERROR);
+}
+atto_sqlite_status atto_sqlite_open_memory_limited(int max_pages,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(max_pages<=0)return ATTO_SQLITE_INVALID;
+ atto_sqlite_store*s=NULL;atto_sqlite_status rc=atto_sqlite_open_memory(&s);
+ if(rc!=ATTO_SQLITE_OK)return rc;
+ rc=atto_sqlite_set_memory_page_limit(s,max_pages);
+ if(rc!=ATTO_SQLITE_OK){atto_sqlite_close(s);return rc;}
+ *out=s;return ATTO_SQLITE_OK;
+}
+
 /* An unknown commit is not proof of rollback. Close/reconcile durable receipts. */
 static int commit_store(sqlite3*db){int r=ex(db,"COMMIT");if(r!=SQLITE_OK&&!sqlite3_get_autocommit(db)) (void)ex(db,"ROLLBACK");return r;}
 /* Caller holds a transaction on this connection. All participating mutations
