@@ -18,6 +18,7 @@ on:
       - 'reference/nonstop_upgrade_crash.py'
       - 'reference/nonstop_protocol_upgrade_model.mjs'
       - 'reference/nonstop_upgrade_barrier_model.mjs'
+      - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_candidate_attestation_model.mjs'
@@ -54,6 +55,7 @@ on:
       - 'reference/nonstop_upgrade_crash.py'
       - 'reference/nonstop_protocol_upgrade_model.mjs'
       - 'reference/nonstop_upgrade_barrier_model.mjs'
+      - 'reference/nonstop_barrier_release_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
       - 'reference/nonstop_candidate_attestation_model.mjs'
@@ -104,6 +106,7 @@ jobs:
           python3 reference/nonstop_upgrade_crash.py
           node reference/nonstop_protocol_upgrade_model.mjs
           node reference/nonstop_upgrade_barrier_model.mjs
+          node reference/nonstop_barrier_release_model.mjs
           node reference/nonstop_fresh_activation_model.mjs
           node reference/nonstop_freshness_model.mjs
           node reference/nonstop_candidate_attestation_model.mjs
