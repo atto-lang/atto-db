@@ -14,6 +14,7 @@ on:
       - 'reference/nonstop_freshness.py'
       - 'reference/nonstop_fresh_activation.py'
       - 'reference/nonstop_protocol_upgrade.py'
+      - 'reference/nonstop_upgrade_crash.py'
       - 'reference/nonstop_protocol_upgrade_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
@@ -47,6 +48,7 @@ on:
       - 'reference/nonstop_freshness.py'
       - 'reference/nonstop_fresh_activation.py'
       - 'reference/nonstop_protocol_upgrade.py'
+      - 'reference/nonstop_upgrade_crash.py'
       - 'reference/nonstop_protocol_upgrade_model.mjs'
       - 'reference/nonstop_fresh_activation_model.mjs'
       - 'reference/nonstop_freshness_model.mjs'
@@ -94,6 +96,7 @@ jobs:
           python3 reference/nonstop_freshness.py
           python3 reference/nonstop_fresh_activation.py
           python3 reference/nonstop_protocol_upgrade.py
+          python3 reference/nonstop_upgrade_crash.py
           node reference/nonstop_protocol_upgrade_model.mjs
           node reference/nonstop_fresh_activation_model.mjs
           node reference/nonstop_freshness_model.mjs
