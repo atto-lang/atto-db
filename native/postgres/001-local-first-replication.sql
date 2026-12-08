@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS atto_sync.operations (
   PRIMARY KEY (tenant_id, operation_id),
   UNIQUE (tenant_id, result_sequence)
 );
+-- Store independent replay identity even after changefeed compaction.
+-- Pre-upgrade receipts lack this evidence and must fail closed on replay.
+ALTER TABLE atto_sync.operations ADD COLUMN IF NOT EXISTS request_key text;
+ALTER TABLE atto_sync.operations ADD COLUMN IF NOT EXISTS request_payload_hash bytea;
 CREATE TABLE IF NOT EXISTS atto_sync.changes (
   tenant_id uuid NOT NULL,
   sequence bigint NOT NULL CHECK (sequence > 0),
@@ -50,6 +54,8 @@ LANGUAGE plpgsql
 AS $function$
 DECLARE
   v_digest bytea;
+  v_key text;
+  v_payload_hash bytea;
   v_revision bigint;
   v_sequence bigint;
   v_current_revision bigint := 0;
@@ -68,13 +74,14 @@ BEGIN
   PERFORM 1 FROM atto_sync.tenant_streams
    WHERE tenant_id = p_tenant_id FOR UPDATE;
 
-  SELECT o.request_digest, o.result_revision, o.result_sequence
-    INTO v_digest, v_revision, v_sequence
+  SELECT o.request_digest, o.result_revision, o.result_sequence, o.request_key, o.request_payload_hash
+    INTO v_digest, v_revision, v_sequence, v_key, v_payload_hash
     FROM atto_sync.operations o
    WHERE o.tenant_id = p_tenant_id AND o.operation_id = p_operation_id;
 
   IF FOUND THEN
-    IF v_digest = p_request_digest THEN
+    IF v_digest = p_request_digest AND v_key = p_record_key
+       AND v_revision - 1 = p_expected_revision AND v_payload_hash = sha256(p_payload) THEN
       RETURN QUERY SELECT 'duplicate'::text, v_revision, v_sequence;
     ELSE
       RETURN QUERY SELECT 'id_collision'::text, NULL::bigint, NULL::bigint;
@@ -108,9 +115,9 @@ BEGIN
    RETURNING high_water_mark INTO v_sequence;
 
   INSERT INTO atto_sync.operations(
-    tenant_id, operation_id, request_digest, result_revision, result_sequence
+    tenant_id, operation_id, request_digest, result_revision, result_sequence, request_key, request_payload_hash
   ) VALUES (
-    p_tenant_id, p_operation_id, p_request_digest, v_revision, v_sequence
+    p_tenant_id, p_operation_id, p_request_digest, v_revision, v_sequence, p_record_key, sha256(p_payload)
   );
   INSERT INTO atto_sync.changes(
     tenant_id, sequence, operation_id, record_key, revision, payload
@@ -209,7 +216,7 @@ BEGIN
     IF p_through_sequence = 0 THEN RETURN 1; END IF;
     RAISE EXCEPTION 'unknown tenant stream' USING ERRCODE = '22023';
   END IF;
-  IF p_through_sequence > v_hwm OR p_through_sequence < v_min - 1 THEN
+  IF p_through_sequence = 9223372036854775807 OR p_through_sequence > v_hwm OR p_through_sequence < v_min - 1 THEN
     RAISE EXCEPTION 'invalid compaction watermark' USING ERRCODE = '22023';
   END IF;
   DELETE FROM atto_sync.changes

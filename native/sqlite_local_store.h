@@ -27,9 +27,13 @@ void atto_sqlite_close(atto_sqlite_store *);
  * Caller owns both handles exclusively; no live destination writers.
  * max_pages bounds the single copy attempt; incomplete copies are rolled back. */
 atto_sqlite_status atto_sqlite_snapshot_to_disk(atto_sqlite_store *,atto_sqlite_store *,int max_pages);
+/* Restore a fresh volatile handle only after complete copy; *out is NULL on failure. */
+atto_sqlite_status atto_sqlite_restore_memory(atto_sqlite_store *,int max_pages,atto_sqlite_store **);
 atto_sqlite_result atto_sqlite_put(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 /* Admission cap on unacknowledged operation count; replay is allowed at capacity. */
 atto_sqlite_result atto_sqlite_put_bounded(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t,int64_t max_pending);
+/* Combined count and pending payload-byte limit; not a total storage bound. */
+atto_sqlite_result atto_sqlite_put_limited(atto_sqlite_store *,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t,int64_t max_pending,int64_t max_payload_bytes);
 atto_sqlite_status atto_sqlite_get(atto_sqlite_store *,const char *,int64_t *,void **,size_t *);
 void atto_sqlite_free(void *);
 atto_sqlite_status atto_sqlite_next_outbox(atto_sqlite_store *,atto_sqlite_outbox_event *);

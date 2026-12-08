@@ -20,6 +20,12 @@ BEGIN
     FROM atto_sync.apply_mutation(t, op, other_d, 'doc-1', 0, convert_to('tamper','UTF8'));
   IF s <> 'id_collision' THEN RAISE EXCEPTION 'operation digest collision was accepted'; END IF;
 
+  SELECT status INTO s FROM atto_sync.apply_mutation(t,op,d,'doc-1',0,convert_to('bad','UTF8'));
+  IF s IS DISTINCT FROM 'id_collision' THEN RAISE EXCEPTION 'same digest changed payload accepted'; END IF;
+  SELECT status INTO s FROM atto_sync.apply_mutation(t,op,d,'other',0,convert_to('one','UTF8'));
+  IF s IS DISTINCT FROM 'id_collision' THEN RAISE EXCEPTION 'same digest changed key accepted'; END IF;
+  SELECT status INTO s FROM atto_sync.apply_mutation(t,op,d,'doc-1',1,convert_to('one','UTF8'));
+  IF s IS DISTINCT FROM 'id_collision' THEN RAISE EXCEPTION 'same digest changed expected revision accepted'; END IF;
   SELECT status, revision INTO s, rev
     FROM atto_sync.apply_mutation(t, '00000000-0000-4000-8000-000000000012',
       other_d, 'doc-1', 0, convert_to('stale','UTF8'));
@@ -38,6 +44,13 @@ BEGIN
   IF snap <> '[]'::jsonb THEN RAISE EXCEPTION 'empty tenant snapshot failed'; END IF;
 
   IF atto_sync.compact_changes(t, 1) <> 2 THEN RAISE EXCEPTION 'compaction floor failed'; END IF;
+  SELECT status,revision,change_sequence INTO s,rev,seq FROM atto_sync.apply_mutation(t,op,d,'doc-1',0,convert_to('one','UTF8'));
+  IF s IS DISTINCT FROM 'duplicate' OR rev IS DISTINCT FROM 1 OR seq IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'post-compaction replay failed'; END IF;
+  SELECT status INTO s FROM atto_sync.apply_mutation(t,op,d,'doc-1',0,convert_to('bad','UTF8'));
+  IF s IS DISTINCT FROM 'id_collision' THEN RAISE EXCEPTION 'post-compaction payload collision accepted'; END IF;
+  UPDATE atto_sync.operations SET request_key=NULL,request_payload_hash=NULL WHERE tenant_id=t AND operation_id=op;
+  SELECT status INTO s FROM atto_sync.apply_mutation(t,op,d,'doc-1',0,convert_to('one','UTF8'));
+  IF s IS DISTINCT FROM 'id_collision' THEN RAISE EXCEPTION 'legacy receipt without identity evidence accepted'; END IF;
   BEGIN
     PERFORM * FROM atto_sync.read_changes(t, 0, 10);
     RAISE EXCEPTION 'expired cursor was silently accepted';
