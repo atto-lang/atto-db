@@ -1,0 +1,40 @@
+// Golden bytes from fixtures/dto-wire-v1.tsv: i8
+import module dto_messagepack from "../../../../src/dto/messagepack";
+pub routine main(): void {
+  val wire = dto_messagepack.encode(-33, -128);
+  val List<int> golden = new List<int>();
+  golden.add(130);
+  golden.add(170);
+  golden.add(97);
+  golden.add(99);
+  golden.add(99);
+  golden.add(111);
+  golden.add(117);
+  golden.add(110);
+  golden.add(116);
+  golden.add(95);
+  golden.add(105);
+  golden.add(100);
+  golden.add(208);
+  golden.add(223);
+  golden.add(167);
+  golden.add(98);
+  golden.add(97);
+  golden.add(108);
+  golden.add(97);
+  golden.add(110);
+  golden.add(99);
+  golden.add(101);
+  golden.add(208);
+  golden.add(128);
+  if wire.length != golden.length; then
+    stdio.stdout.write("dto:FAILED"); return;
+  fi
+  for (let i = 0; i < golden.length; i++) {
+    if wire.get(i) != golden.get(i); then
+      stdio.stdout.write("dto:FAILED"); return;
+    fi
+  }
+  stdio.stdout.write("dto:i8:ok");
+  return;
+}

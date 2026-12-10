@@ -1,0 +1,39 @@
+define struct AccountRow {
+  int account_id;
+  int balance;
+  int internal_code;
+} with {
+  constructor(int account_id, int balance, int internal_code) {
+    self.account_id = account_id;
+    self.balance = balance;
+    self.internal_code = internal_code;
+  }
+  mut mtd update_balance(int n):void { self.balance = n; }
+}
+define struct AccountDto {
+  int balance;
+  int account_id;
+} with {
+  constructor(int balance, int account_id) {
+    self.balance = balance;
+    self.account_id = account_id;
+  }
+  mtd checksum() -> int { return self.account_id * 10 + self.balance; }
+}
+define struct Projection {
+  AccountDto value;
+} with {
+  constructor(AccountRow row) {
+    self.value = AccountDto(row.balance, row.account_id);
+  }
+  mtd checksum() -> int { return self.value.checksum(); }
+}
+pub fnc main():int {
+  let mut row = AccountRow(4, 2, 99);
+  let dto = Projection(row);
+  let other = Projection(AccountRow(4, 2, 17));
+  row.update_balance(7);
+  if dto.checksum() != 42 then return 1; fi
+  if other.checksum() != 42 then return 2; fi
+  return dto.checksum();
+}

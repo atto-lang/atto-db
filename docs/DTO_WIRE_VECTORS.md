@@ -1,0 +1,5 @@
+# Candidate AccountDto wire vectors
+
+Application-specific, non-normative test profile. Selected fields are account_id and balance, each signed i64. JSON uses tagged Result::Ok and canonical decimal strings to avoid JavaScript number precision loss; MessagePack uses a sorted two-field map with shortest integer encoding. Neither profile includes internal_code. This is not a change to the language Result ABI or general codec policy. The strict DTO decoder additionally requires canonical bytes, exact fields, and signed range. General MessagePack/JSON implementations can admit a wider set by design.
+
+Twelve fixed vectors cover integer width boundaries. Python reference checks exact bytes, full consumption, every proper truncation, canonical decimal, missing/extra/duplicate fields and type denial. The SMT integer-class partition and bounded length are reference obligations, not an end-to-end codec or compiler proof. Cross-check the public serialization repository's existing Rust host reference separately; native guest codec parity remains unverified.
