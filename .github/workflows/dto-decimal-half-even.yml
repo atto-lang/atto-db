@@ -1,0 +1,47 @@
+name: Explicit decimal half-even reference
+on:
+  pull_request:
+    paths:
+      - reference/dto_decimal_half_even.c
+      - tests/dto_decimal_half_even_test.c
+      - formal/dto_decimal_half_even.smt2
+      - .github/workflows/dto-decimal-half-even.yml
+  push:
+    branches: [test/dto-decimal-half-even-20261210]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and run independent signed rounding oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test "$(git hash-object reference/dto_decimal_half_even.c)" = b13dbaf0d74e24984ccae490aac768421b30e972
+          test "$(git hash-object tests/dto_decimal_half_even_test.c)" = 2ffa019ccf6db1e01c26530c4dc69503a56fb34a
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -std=c11 -O"$opt" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_decimal_half_even.c tests/dto_decimal_half_even_test.c -o "$RUNNER_TEMP/rounding"
+              "$RUNNER_TEMP/rounding"
+            done
+          done
+      - name: Check rounding lemmas and witness controls
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3=4.8.12-3.1build1
+          test "$(git hash-object formal/dto_decimal_half_even.smt2)" = 9471735c5c3cdbf80dea1e05d66bf94bc027ce88
+          timeout 30 z3 -smt2 formal/dto_decimal_half_even.smt2 > "$RUNNER_TEMP/actual"
+          { for i in $(seq 1 6); do echo unsat; done; for i in $(seq 1 4); do echo sat; done; } > "$RUNNER_TEMP/expected"
+          cmp "$RUNNER_TEMP/actual" "$RUNNER_TEMP/expected"
+          cat "$RUNNER_TEMP/actual"
+          test -z "$(git status --porcelain)"
