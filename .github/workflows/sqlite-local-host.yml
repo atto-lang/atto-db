@@ -1,0 +1,131 @@
+name: SQLite local host reference
+on:
+  pull_request:
+    paths:
+      - 'reference/sqlite-*'
+      - 'native/sqlite_local_store.*'
+      - 'native/sqlite_local_store_test.c'
+      - 'native/sqlite_durable_ack_test.c'
+      - 'native/sqlite_owned_gate*'
+      - 'native/sqlite_owner_fence*'
+      - 'native/sqlite_snapshot_identity*'
+      - 'native/sqlite_receipt*'
+      - 'native/cpp/**'
+      - 'native/java/**'
+      - 'reference/sqlite-*'
+      - 'reference/verify-sqlite-owner-fence.sh'
+      - 'native/postgres/**'
+      - 'reference/postgres-receipt-*'
+      - 'docs/local-sqlite-sync-v1.md'
+      - '.github/workflows/sqlite-local-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-and-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Assert exact checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Bounded SQLite settlement model and negative controls
+        run: node reference/sqlite-settlement-model.mjs
+      - name: Bounded local-first replication model and mutation controls
+        run: node reference/sqlite-replication-model.mjs
+      - name: Finite memory snapshot atomicity and mutation controls
+        run: node reference/sqlite-snapshot-model.mjs
+      - name: Finite outbox count and payload admission model
+        run: node reference/sqlite-outbox-admission-model.mjs
+      - name: SQLite transactional adapter (GCC and sanitizers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store"
+          "$d/sqlite-store"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
+      - name: Finite durable push and incarnation model
+        run: node reference/sqlite-durable-push-model.mjs
+      - name: Bounded asynchronous sync pump host reference
+        run: node reference/sqlite-sync-pump.test.mjs
+      - name: Native durable acknowledgement failure and process death
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack"
+          "$d/ack"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/ack-san"
+      - name: Native owned SQLite gate and cancellation drain
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate"
+          "$d/gate"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/gate-san"
+      - name: Persistent ownership, snapshot, authenticated receiver and key rotation qualification
+        run: |
+          set -euo pipefail
+          bash reference/verify-sqlite-owner-fence.sh
+      - name: Finite native ABI refinement (host, not Atto guest)
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c -lsqlite3 -o "$d/libatto_sqlite.so"
+          python3 reference/sqlite-abi-refinement.py "$d/libatto_sqlite.so"
+      - name: PostgreSQL 17 replication receiver integration assertions
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.sql
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.test.sql
+      - name: PostgreSQL durable receipt authority and SQLite differential
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/002-receipt-authority.sql
+          python3 reference/postgres-receipt-authority-test.py
+          python3 reference/postgres-receipt-role-test.py
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_receipt_auth.c -lsqlite3 -lcrypto -o "$d/libreceipt.so"
+          python3 reference/postgres-receipt-native-test.py "$d/libreceipt.so"
+      - name: Native host smoke tests (not guest or power-loss evidence)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke"
+          "$d/smoke" "$d/normal.sqlite"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke-san"
+          "$d/smoke-san" "$d/san.sqlite"
