@@ -1,0 +1,287 @@
+name: SQLite local host reference
+on:
+  pull_request:
+    paths:
+      - 'reference/sqlite-*'
+      - 'native/sqlite_local_store.*'
+      - 'native/sqlite_local_store_test.c'
+      - 'native/sqlite_page_cap*'
+      - 'native/sqlite_scheduled_snapshot*'
+      - 'native/sqlite_snapshot_copy_internal.h'
+      - 'native/sqlite_durable_ack_test.c'
+      - 'native/sqlite_owned_gate*'
+      - 'native/sqlite_owner_fence*'
+      - 'native/sqlite_snapshot_identity*'
+      - 'native/sqlite_receipt*'
+      - 'native/cpp/**'
+      - 'native/java/**'
+      - 'reference/sqlite-*'
+      - 'reference/verify-sqlite-owner-fence.sh'
+      - 'native/postgres/**'
+      - 'reference/postgres-receipt-*'
+      - 'docs/local-sqlite-sync-v1.md'
+      - '.github/workflows/sqlite-local-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-and-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Assert exact checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Bounded SQLite settlement model and negative controls
+        run: node reference/sqlite-settlement-model.mjs
+      - name: Bounded local-first replication model and mutation controls
+        run: node reference/sqlite-replication-model.mjs
+      - name: Finite memory snapshot atomicity and mutation controls
+        run: node reference/sqlite-snapshot-model.mjs
+      - name: Finite outbox count and payload admission model
+        run: node reference/sqlite-outbox-admission-model.mjs
+      - name: SQLite transactional adapter (GCC and sanitizers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store"
+          "$d/sqlite-store"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_local_store_test.c -lsqlite3 -o "$d/sqlite-store-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/sqlite-store-san"
+      - name: Finite durable push and incarnation model
+        run: node reference/sqlite-durable-push-model.mjs
+      - name: Finite main page cap model and negative controls
+        run: python3 reference/sqlite-page-cap-model.py
+      - name: SQLite main page cap adapter integration
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_page_cap_adapter_test.c -lsqlite3 -o "$d/adapter"
+          "$d/adapter"
+      - name: Pinned page and byte bounded restore
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_page_cap_restore_test.c -lsqlite3 -o "$d/restore"
+          "$d/restore"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_page_cap_restore_test.c -lsqlite3 -o "$d/restore-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/restore-san"
+      - name: Native scheduled snapshot driver
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_test.c -lsqlite3 -o "$d/driver"
+          "$d/driver"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_test.c -lsqlite3 -o "$d/driver-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/driver-san"
+      - name: Linux timerfd and graceful shutdown witness
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_timer_test.c -lsqlite3 -o "$d/timer"
+          "$d/timer"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_timer_test.c -lsqlite3 -o "$d/timer-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/timer-san"
+      - name: Exclusive snapshot directory ownership
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_ownership_test.c -lsqlite3 -o "$d/owner"
+          "$d/owner"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_ownership_test.c -lsqlite3 -o "$d/owner-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/owner-san"
+      - name: Incremental snapshot batches and cancellation
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_incremental_test.c -lsqlite3 -o "$d/copy"
+          "$d/copy"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_incremental_test.c -lsqlite3 -o "$d/copy-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/copy-san"
+      - name: Isolated capture with writes between batches
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_isolated_test.c -lsqlite3 -o "$d/isolated"
+          "$d/isolated"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_isolated_test.c -lsqlite3 -o "$d/isolated-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/isolated-san"
+      - name: Aggregate snapshot budget admission
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_budget_test.c -lsqlite3 -o "$d/budget"
+          "$d/budget"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_budget_test.c -lsqlite3 -o "$d/budget-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/budget-san"
+      - name: Dynamic capture reservation lifecycle
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_dynamic_test.c -lsqlite3 -o "$d/dynamic"
+          "$d/dynamic"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_dynamic_test.c -lsqlite3 -o "$d/dynamic-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/dynamic-san"
+      - name: Adaptive low-memory snapshot fallback
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_adaptive_test.c -lsqlite3 -o "$d/adaptive"
+          "$d/adaptive"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_adaptive_test.c -lsqlite3 -o "$d/adaptive-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/adaptive-san"
+      - name: Emergency capture headroom admission
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_headroom_test.c -lsqlite3 -o "$d/headroom"
+          "$d/headroom"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_headroom_test.c -lsqlite3 -o "$d/headroom-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/headroom-san"
+      - name: Fair round robin snapshot scheduling
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_scheduler_test.c -lsqlite3 -o "$d/fair"
+          "$d/fair"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_scheduler_test.c -lsqlite3 -o "$d/fair-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/fair-san"
+      - name: Supervisor durability tickets
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_ticket_test.c -lsqlite3 -o "$d/ticket"
+          "$d/ticket"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_ticket_test.c -lsqlite3 -o "$d/ticket-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/ticket-san"
+      - name: Multiple supervisor durability tickets
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_multi_ticket_test.c -lsqlite3 -o "$d/multi"
+          "$d/multi"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_multi_ticket_test.c -lsqlite3 -o "$d/multi-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/multi-san"
+      - name: Bounded supervisor receipt collection
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_receipt_test.c -lsqlite3 -o "$d/receipt"
+          "$d/receipt"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c native/sqlite_scheduled_snapshot_receipt_test.c -lsqlite3 -o "$d/receipt-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/receipt-san"
+      - name: Finite native scheduled driver differential
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c native/sqlite_scheduled_snapshot.c -lsqlite3 -o "$d/libdriver.so"
+          python3 reference/sqlite-scheduled-driver-differential.py "$d/libdriver.so"
+      - name: SQLite main page cap and rollback witness
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_page_cap_test.c -lsqlite3 -o "$d/cap"
+          "$d/cap"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_page_cap_test.c -lsqlite3 -o "$d/cap-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/cap-san"
+      - name: Bounded periodic snapshot policy and cancellation drain
+        run: node reference/sqlite-periodic-snapshot-policy.test.mjs
+      - name: Bounded asynchronous sync pump host reference
+        run: node reference/sqlite-sync-pump.test.mjs
+      - name: Native durable acknowledgement failure and process death
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack"
+          "$d/ack"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_durable_ack_test.c -lsqlite3 -o "$d/ack-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/ack-san"
+      - name: Native owned SQLite gate and cancellation drain
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate"
+          "$d/gate"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_owned_gate_test.c -lsqlite3 -o "$d/gate-san"
+          ASAN_OPTIONS=detect_leaks=1 "$d/gate-san"
+      - name: Persistent ownership, snapshot, authenticated receiver and key rotation qualification
+        run: |
+          set -euo pipefail
+          bash reference/verify-sqlite-owner-fence.sh
+      - name: Finite native ABI refinement (host, not Atto guest)
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c -lsqlite3 -o "$d/libatto_sqlite.so"
+          python3 reference/sqlite-abi-refinement.py "$d/libatto_sqlite.so"
+      - name: PostgreSQL 17 replication receiver integration assertions
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.sql
+          psql -v ON_ERROR_STOP=1 -f native/postgres/001-local-first-replication.test.sql
+      - name: PostgreSQL durable receipt authority and SQLite differential
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f native/postgres/002-receipt-authority.sql
+          python3 reference/postgres-receipt-authority-test.py
+          python3 reference/postgres-receipt-role-test.py
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared -Inative native/sqlite_local_store.c native/sqlite_owned_gate.c native/sqlite_receipt_auth.c -lsqlite3 -lcrypto -o "$d/libreceipt.so"
+          python3 reference/postgres-receipt-native-test.py "$d/libreceipt.so"
+      - name: Native host smoke tests (not guest or power-loss evidence)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke"
+          "$d/smoke" "$d/normal.sqlite"
+          cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-omit-frame-pointer reference/sqlite-host-smoke.c -lsqlite3 -o "$d/smoke-san"
+          "$d/smoke-san" "$d/san.sqlite"
