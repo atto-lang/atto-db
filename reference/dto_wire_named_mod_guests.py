@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 
 def scalar(data, pos):
+    if not 0 <= pos < len(data):
+        raise ValueError("truncated integer marker")
     tag = data[pos]
     if tag <= 0x7f or tag >= 0xe0:
         return 1, tag, 1
@@ -27,18 +29,22 @@ def floor_quotient(value, steps):
 
 def main():
     source_tsv, output = Path(sys.argv[1]), Path(sys.argv[2])
-    output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True)
     rows=[]
     for line in source_tsv.read_text().splitlines():
         name, a, b, _, hex_wire = line.split("\t")
+        if not name.isascii() or not name.replace("_", "").isalnum():
+            raise ValueError("invalid fixture name")
         wire=bytes.fromhex(hex_wire)
-        if wire[0] != 0x82 or wire[1:12] != b"\xaaaccount_id":
+        if not wire.startswith(b"\x82\xaaaccount_id"):
             raise ValueError("unexpected DTO envelope")
         pos=12
         for field, numeric in enumerate((int(a),int(b))):
             width, tag, immediate=scalar(wire,pos)
             scalar_len=1 if immediate else width+1
             segment=wire[pos:pos+scalar_len]
+            if len(segment) != scalar_len:
+                raise ValueError("truncated integer payload")
             if immediate:
                 cases=[(0, f"Integer.mod({numeric}, 256)", segment[0])]
             else:
@@ -57,8 +63,8 @@ def main():
                 if wire[pos:pos+8] != b"\xa7balance":
                     raise ValueError("unexpected second DTO field")
                 pos+=8
-    if pos != len(wire):
-        raise ValueError("unconsumed DTO bytes")
+        if pos != len(wire):
+            raise ValueError("unconsumed DTO bytes")
     if len(rows)!=84 or len({n for n,_ in rows})!=84:
         raise ValueError(f"expected 84 unique wire-byte guests, got {len(rows)}")
     (output/"manifest.tsv").write_text("".join(f"{n}\t{v}\n" for n,v in rows))
@@ -71,8 +77,8 @@ def main():
     }
     for name,(expr,expected) in specials.items():
         (output/name).write_text(f"pub fnc main(): int {{ return {expr}; }}\n")
-        with (output/"specials.tsv").open("a") as f:
-            f.write(f"{name}\t{expected}\n")
+    (output/"specials.tsv").write_text("".join(
+        f"{name}\t{expected}\n" for name, (_, expected) in specials.items()))
     (output/"zero-divisor.atto").write_text("pub fnc main(): int { return Integer.mod(7, 0); }\n")
 if __name__=="__main__":
     main()
