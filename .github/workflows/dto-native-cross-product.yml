@@ -12,6 +12,7 @@ on:
       - 'reference/dto_decimal_rescale.c'
       - 'tests/dto_decimal_rescale_test.c'
       - 'formal/dto_decimal_rescale.smt2'
+      - 'formal/dto_decimal_normalization.smt2'
       - '.github/workflows/dto-native-cross-product.yml'
 permissions:
   contents: read
@@ -94,3 +95,11 @@ jobs:
           printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/rescale-expected
           cat /tmp/rescale-actual
           cmp /tmp/rescale-actual /tmp/rescale-expected
+      - name: Canonical decimal normalization and uniqueness
+        run: |
+          set -eu
+          test "$(git hash-object formal/dto_decimal_normalization.smt2)" = fe483224ead2da292df3a21cdf8824ad21a75a17
+          timeout 30 z3 -smt2 formal/dto_decimal_normalization.smt2 > /tmp/normalization-actual
+          { for i in $(seq 1 22); do echo unsat; done; printf 'sat\nsat\nsat\n'; } > /tmp/normalization-expected
+          cat /tmp/normalization-actual
+          cmp /tmp/normalization-expected /tmp/normalization-actual

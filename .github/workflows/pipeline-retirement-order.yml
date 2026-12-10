@@ -1,0 +1,25 @@
+name: Bounded pipeline retirement reference
+on:
+  pull_request:
+    paths:
+      - reference/pipeline-retirement-order.mjs
+      - .github/workflows/pipeline-retirement-order.yml
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and enumerate cancellation interleavings
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object reference/pipeline-retirement-order.mjs)" = fa651e2ef6f578084b94f4b048bb4d24b74ec18d
+          node reference/pipeline-retirement-order.mjs
+          test -z "$(git status --porcelain)"

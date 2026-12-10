@@ -25,8 +25,8 @@ jobs:
             tree: 10da237a630dce16a587817a709406abf2d7c558
           - backend: cranelift
             repo: atto-source.cranelift
-            sha: 09e2c73f1a837078818e89eae661cb5e400fa0aa
-            tree: 08efdc473e4a6c44147dee0bded4487dfa6d4041
+            sha: 593ae2a5c8964bd8f1118104839830054c4b0745
+            tree: 4b2c511fe6e73c072316b26b917dd84dc592ba9a
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
