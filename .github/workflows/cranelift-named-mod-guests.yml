@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git init "$RUNNER_TEMP/cranelift"
           git -C "$RUNNER_TEMP/cranelift" fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 09e2c73f1a837078818e89eae661cb5e400fa0aa
-          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse FETCH_HEAD)" = b87d0843bef33191f4a44d5deb387e9940ca699b
+          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse FETCH_HEAD)" = 09e2c73f1a837078818e89eae661cb5e400fa0aa
           test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse 'FETCH_HEAD^{tree}')" = 08efdc473e4a6c44147dee0bded4487dfa6d4041
           git -C "$RUNNER_TEMP/cranelift" checkout --detach FETCH_HEAD
           cd "$RUNNER_TEMP/cranelift"

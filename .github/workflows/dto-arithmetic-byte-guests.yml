@@ -18,9 +18,11 @@ jobs:
           - backend: llvm
             repo: atto-source.llvm
             sha: 084b973c1ae6af202a591ea8a08f702fb6353159
+            tree: 00ef226626e4896684dfec751625587ea72e41fe
           - backend: forge
             repo: atto-source.forge
             sha: 70542c104d8685c0ff2ecd3dcd7d84e6d16f1e7e
+            tree: 10da237a630dce16a587817a709406abf2d7c558
           - backend: cranelift
             repo: atto-source.cranelift
             sha: 09e2c73f1a837078818e89eae661cb5e400fa0aa

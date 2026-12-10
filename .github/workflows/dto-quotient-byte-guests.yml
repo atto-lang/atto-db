@@ -18,12 +18,15 @@ jobs:
           - backend: llvm
             repo: atto-source.llvm
             sha: 2e950157579a79406ae666f718f028941458b6a5
+            tree: 95e1d0e924edb865f042a289e6f318af556a8d93
           - backend: forge
             repo: atto-source.forge
             sha: 81347196f395cc72ca1353897b2cc4b3319da765
+            tree: 5c4c63910cd680aaf28c7aa18ace279f7ec99bef
           - backend: cranelift
             repo: atto-source.cranelift
             sha: b87d0843bef33191f4a44d5deb387e9940ca699b
+            tree: a927800838cee2e669c990bf70b01f2c0dd14400
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
