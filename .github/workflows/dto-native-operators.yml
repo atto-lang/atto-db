@@ -40,6 +40,7 @@ jobs:
           BACKEND: ${{ matrix.backend }}
           COMPILER_REPO: ${{ matrix.repo }}
           COMPILER_SHA: ${{ matrix.sha }}
+          COMPILER_TREE: ${{ matrix.tree }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -49,6 +50,7 @@ jobs:
           git -C "$d" fetch --no-tags --depth=1 "https://github.com/atto-lang/$COMPILER_REPO.git" "$COMPILER_SHA"
           git -C "$d" checkout --detach FETCH_HEAD
           test "$(git -C "$d" rev-parse HEAD)" = "$COMPILER_SHA"
+          test "$(git -C "$d" rev-parse 'HEAD^{tree}')" = "$COMPILER_TREE"
           git -C "$d" rev-parse HEAD HEAD^{tree}
           cd "$d"
           case "$BACKEND" in
