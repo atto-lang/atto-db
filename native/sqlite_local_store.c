@@ -1,4 +1,5 @@
 #include "sqlite_local_store.h"
+#include "sqlite_snapshot_copy_internal.h"
 #include "sqlite_page_cap.h"
 #include <sqlite3.h>
 #include <limits.h>
@@ -101,6 +102,29 @@ atto_sqlite_status atto_sqlite_claim_owner(atto_sqlite_store *s,uint64_t tenant,
 void atto_sqlite_close(atto_sqlite_store*s){if(s){sqlite3_close_v2(s->db);free(s);}}
 /* Both handles must be exclusively held by the same caller. Destination is
  * an explicitly disposable/replacable snapshot store, never a live writer. */
+atto_sqlite_status atto_snapshot_copy_start(atto_sqlite_store*s,atto_sqlite_store*d,atto_snapshot_copy**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!s||!d||s==d||!s->memory||d->memory||
+    !sqlite3_get_autocommit(s->db)||!sqlite3_get_autocommit(d->db))return ATTO_SQLITE_INVALID;
+ if(s->owner[0]||d->owner[0]||check_fence(s)!=ATTO_SQLITE_OK||check_fence(d)!=ATTO_SQLITE_OK)return ATTO_SQLITE_FENCED;
+ *out=sqlite3_backup_init(d->db,"main",s->db,"main");
+ return *out?ATTO_SQLITE_OK:ATTO_SQLITE_ERROR;
+}
+atto_copy_result atto_snapshot_copy_step(atto_snapshot_copy**owner,int pages){
+ if(!owner||!*owner||pages<=0)return COPY_ERROR;
+ int step=sqlite3_backup_step(*owner,pages);
+ if(step==SQLITE_OK)return COPY_MORE;
+ int finish=sqlite3_backup_finish(*owner);*owner=NULL;
+ if(step==SQLITE_DONE)return finish==SQLITE_OK?COPY_PUBLISHED:COPY_UNKNOWN;
+ if(finish!=SQLITE_OK)return COPY_UNKNOWN;
+ return step==SQLITE_BUSY||step==SQLITE_LOCKED?COPY_RETRY:COPY_ERROR;
+}
+atto_copy_result atto_snapshot_copy_cancel(atto_snapshot_copy**owner){
+ if(!owner||!*owner)return COPY_ERROR;
+ int rc=sqlite3_backup_finish(*owner);*owner=NULL;
+ return rc==SQLITE_OK?COPY_RETRY:COPY_UNKNOWN;
+}
 static atto_sqlite_status copy_store(atto_sqlite_store*source,atto_sqlite_store*destination,int max_pages){
  if(!source||!destination||source==destination||max_pages<=0)
    return ATTO_SQLITE_INVALID;
@@ -137,10 +161,10 @@ atto_sqlite_status atto_sqlite_restore_memory(atto_sqlite_store*source,int max_p
 /* Bounded restore uses a pinned source read transaction, so the page
  * size/count, fence and copied contents refer to the same SQLite snapshot.
  * Neither the cap nor publication depends on an unpinned preflight read. */
-atto_sqlite_status atto_sqlite_restore_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+static atto_sqlite_status clone_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
  if(!out)return ATTO_SQLITE_INVALID;
  *out=NULL;
- if(!source||source->memory||max_pages<=0||!max_bytes||!sqlite3_get_autocommit(source->db))return ATTO_SQLITE_INVALID;
+ if(!source||max_pages<=0||!max_bytes||!sqlite3_get_autocommit(source->db))return ATTO_SQLITE_INVALID;
  sqlite3*db=source->db;
  int rc=ex(db,"BEGIN");
  if(rc!=SQLITE_OK)return failure(rc);
@@ -190,6 +214,18 @@ done:
  status=rollback_status(db,status);
  if(status!=ATTO_SQLITE_OK){atto_sqlite_close(memory);return status;}
  *out=memory;return ATTO_SQLITE_OK;
+}
+atto_sqlite_status atto_sqlite_restore_memory_limited(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!source||source->memory)return ATTO_SQLITE_INVALID;
+ return clone_memory_limited(source,max_pages,max_bytes,out);
+}
+atto_sqlite_status atto_snapshot_clone_memory(atto_sqlite_store*source,int max_pages,uint64_t max_bytes,atto_sqlite_store**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!source||!source->memory)return ATTO_SQLITE_INVALID;
+ return clone_memory_limited(source,max_pages,max_bytes,out);
 }
 static atto_sqlite_result put_store(atto_sqlite_store*s,const char*id,const uint8_t d[32],const char*k,int64_t expected,const void*b,size_t n,int64_t max_pending,int64_t max_payload_bytes){
  atto_sqlite_result o={ATTO_SQLITE_INVALID,0,0};if(!s||!id||!*id||!d||!k||!*k||(!b&&n)||n>(size_t)INT_MAX||expected<0||expected==INT64_MAX)return o;
