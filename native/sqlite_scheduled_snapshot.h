@@ -97,4 +97,12 @@ atto_sqlite_status atto_snapshot_scheduler_request(atto_snapshot_scheduler *,uin
 atto_sqlite_status atto_snapshot_scheduler_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now,atto_snapshot_wait *);
 atto_sqlite_status atto_snapshot_scheduler_cancel_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now);
 atto_sqlite_status atto_snapshot_scheduler_release_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket);
+/* Serialized, caller-owned output array. Terminal receipts are copied,
+ * not consumed; release_wait acknowledges delivery. Repeated collection
+ * may redeliver unacknowledged receipts. Scope is one scheduler lifetime;
+ * abort/destroy loses receipts. No callbacks, persistence or mailbox claim.
+ * At most 64 receipts per call and one bounded scan of the slot table. */
+#define ATTO_SNAPSHOT_MAX_RECEIPT_BATCH 64
+typedef struct { uint64_t id,ticket,target; atto_snapshot_wait outcome; } atto_snapshot_receipt;
+atto_sqlite_status atto_snapshot_scheduler_collect(atto_snapshot_scheduler *,uint64_t now,atto_snapshot_receipt *,size_t capacity,size_t *count);
 #endif
