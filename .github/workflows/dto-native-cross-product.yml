@@ -7,6 +7,7 @@ on:
       - 'tests/dto_mp_refinement_harness.c'
       - 'formal/dto_mp_tag_admission.smt2'
       - 'formal/dto_mp_machine_bounds.smt2'
+      - 'formal/dto_mp_i64_roundtrip.smt2'
       - '.github/workflows/dto-native-cross-product.yml'
 permissions:
   contents: read
@@ -59,3 +60,11 @@ jobs:
             cat /tmp/dto-machine-actual
             cmp /tmp/dto-machine-expected /tmp/dto-machine-actual
           done
+      - name: Whole-domain signed i64 wire roundtrip and injectivity
+        run: |
+          set -eu
+          git hash-object formal/dto_mp_i64_roundtrip.smt2
+          timeout 30 z3 -smt2 formal/dto_mp_i64_roundtrip.smt2 > /tmp/dto-roundtrip-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-roundtrip-expected
+          cat /tmp/dto-roundtrip-actual
+          cmp /tmp/dto-roundtrip-expected /tmp/dto-roundtrip-actual
