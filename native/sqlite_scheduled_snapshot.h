@@ -65,4 +65,44 @@ atto_sqlite_status atto_snapshot_driver_begin_shutdown(atto_sqlite_snapshot_driv
 atto_sqlite_status atto_snapshot_driver_finish_shutdown(atto_sqlite_snapshot_driver **);
  /* Explicit close discards any volatile unpersisted writes; no implicit flush. */
 void atto_snapshot_driver_close(atto_sqlite_snapshot_driver *);
+/* Serialized supervisor-owned reference. IDs are scoped to one scheduler
+ * lifetime, never reused. Attach transfers ownership only on success.
+ * A successful turn services at most one eligible driver, one page batch.
+ * No runtime timer registration or wall-time guarantee. */
+typedef struct atto_snapshot_scheduler atto_snapshot_scheduler;
+typedef struct { uint64_t id; atto_snapshot_tick tick; } atto_snapshot_turn;
+atto_sqlite_status atto_snapshot_scheduler_create(size_t capacity,int pages,uint64_t now,atto_snapshot_scheduler **);
+atto_sqlite_status atto_snapshot_scheduler_attach(atto_snapshot_scheduler *,atto_sqlite_snapshot_driver **,uint64_t *id);
+atto_sqlite_result atto_snapshot_scheduler_put(atto_snapshot_scheduler *,uint64_t id,uint64_t now,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
+atto_sqlite_status atto_snapshot_scheduler_turn(atto_snapshot_scheduler *,uint64_t now,atto_snapshot_turn *);
+atto_sqlite_status atto_snapshot_scheduler_deadline(const atto_snapshot_scheduler *,uint64_t *);
+atto_snapshot_tick atto_snapshot_scheduler_cancel(atto_snapshot_scheduler *,uint64_t id,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_drain(atto_snapshot_scheduler *,uint64_t id,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_finish(atto_snapshot_scheduler *,uint64_t id);
+/* Explicit loss of volatile writes, including on destroy. */
+atto_sqlite_status atto_snapshot_scheduler_abort(atto_snapshot_scheduler *,uint64_t id);
+void atto_snapshot_scheduler_destroy(atto_snapshot_scheduler *);
+/* Legacy create retains one ticket per slot. Opt-in constructor allows
+ * 1..8 per slot; fixed bounded storage, no per-ticket allocation. */
+#define ATTO_SNAPSHOT_MAX_TICKETS 8
+atto_sqlite_status atto_snapshot_scheduler_create_with_tickets(size_t capacity,size_t tickets_per_slot,int pages,uint64_t now,atto_snapshot_scheduler **);
+/* Each retained durability ticket captures current
+ * committed watermark, expiry is exclusive in caller-clock units. Pending
+ * tickets force early service but respect retry. Cancellation/expiry do not
+ * roll back writes or cancel a copy. Terminal result is retained until release;
+ * graceful finish requires release, abort/destroy invalidates tickets.
+ * Time is observed at serialized calls, not actual elapsed disk time. */
+typedef enum { SNAP_WAIT_PENDING=0,SNAP_WAIT_DURABLE,SNAP_WAIT_EXPIRED,SNAP_WAIT_CANCELLED,SNAP_WAIT_UNKNOWN,SNAP_WAIT_FAILED } atto_snapshot_wait;
+atto_sqlite_status atto_snapshot_scheduler_request(atto_snapshot_scheduler *,uint64_t id,uint64_t now,uint64_t expires,uint64_t *ticket);
+atto_sqlite_status atto_snapshot_scheduler_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now,atto_snapshot_wait *);
+atto_sqlite_status atto_snapshot_scheduler_cancel_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket,uint64_t now);
+atto_sqlite_status atto_snapshot_scheduler_release_wait(atto_snapshot_scheduler *,uint64_t id,uint64_t ticket);
+/* Serialized, caller-owned output array. Terminal receipts are copied,
+ * not consumed; release_wait acknowledges delivery. Repeated collection
+ * may redeliver unacknowledged receipts. Scope is one scheduler lifetime;
+ * abort/destroy loses receipts. No callbacks, persistence or mailbox claim.
+ * At most 64 receipts per call and one bounded scan of the slot table. */
+#define ATTO_SNAPSHOT_MAX_RECEIPT_BATCH 64
+typedef struct { uint64_t id,ticket,target; atto_snapshot_wait outcome; } atto_snapshot_receipt;
+atto_sqlite_status atto_snapshot_scheduler_collect(atto_snapshot_scheduler *,uint64_t now,atto_snapshot_receipt *,size_t capacity,size_t *count);
 #endif
