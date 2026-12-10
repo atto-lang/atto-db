@@ -1,0 +1,150 @@
+name: NonStop fenced SQLite reference
+on:
+  pull_request:
+    paths:
+      - 'reference/nonstop_fenced_store.py'
+      - 'reference/nonstop_process_test.py'
+      - 'reference/nonstop_checkpoint_test.py'
+      - 'reference/nonstop_strict_checkpoint.py'
+      - 'reference/nonstop_install.py'
+      - 'reference/nonstop_full_restore.py'
+      - 'reference/nonstop_manifest.py'
+      - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_log.py'
+      - 'reference/nonstop_freshness.py'
+      - 'reference/nonstop_fresh_activation.py'
+      - 'reference/nonstop_protocol_upgrade.py'
+      - 'reference/nonstop_upgrade_barrier.py'
+      - 'reference/nonstop_upgrade_crash.py'
+      - 'reference/nonstop_protocol_upgrade_model.mjs'
+      - 'reference/nonstop_upgrade_barrier_model.mjs'
+      - 'reference/nonstop_barrier_release_model.mjs'
+      - 'reference/nonstop_upgrade_receipt_model.mjs'
+      - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_effect.py'
+      - 'reference/nonstop_generation_effect_model.mjs'
+      - 'reference/nonstop_generation_model.mjs'
+      - 'reference/nonstop_fresh_activation_model.mjs'
+      - 'reference/nonstop_freshness_model.mjs'
+      - 'reference/nonstop_candidate_attestation_model.mjs'
+      - 'reference/nonstop_log_model.mjs'
+      - 'reference/nonstop_certified_fence.py'
+      - 'reference/nonstop_certified_fence_model.mjs'
+      - 'reference/nonstop_voter_model.mjs'
+      - 'reference/nonstop_manifest_interop.py'
+      - 'reference/nonstop_manifest_model.mjs'
+      - 'reference/nonstop_full_restore_crash.py'
+      - 'reference/nonstop_full_restore_model.mjs'
+      - 'reference/NonStopAdmission.java'
+      - 'reference/nonstop_host_parity.py'
+      - 'reference/nonstop_install_model.mjs'
+      - 'reference/nonstop_atomic_history.mjs'
+      - 'reference/nonstop_recovery_authority.mjs'
+      - 'reference/nonstop_fencing.smt2'
+      - '.github/workflows/nonstop-fenced-store.yml'
+  push:
+    paths:
+      - 'reference/nonstop_fenced_store.py'
+      - 'reference/nonstop_process_test.py'
+      - 'reference/nonstop_checkpoint_test.py'
+      - 'reference/nonstop_strict_checkpoint.py'
+      - 'reference/nonstop_install.py'
+      - 'reference/nonstop_full_restore.py'
+      - 'reference/nonstop_manifest.py'
+      - 'reference/nonstop_voter.py'
+      - 'reference/nonstop_log.py'
+      - 'reference/nonstop_freshness.py'
+      - 'reference/nonstop_fresh_activation.py'
+      - 'reference/nonstop_protocol_upgrade.py'
+      - 'reference/nonstop_upgrade_barrier.py'
+      - 'reference/nonstop_upgrade_crash.py'
+      - 'reference/nonstop_protocol_upgrade_model.mjs'
+      - 'reference/nonstop_upgrade_barrier_model.mjs'
+      - 'reference/nonstop_barrier_release_model.mjs'
+      - 'reference/nonstop_upgrade_receipt_model.mjs'
+      - 'reference/nonstop_generation.py'
+      - 'reference/nonstop_generation_effect.py'
+      - 'reference/nonstop_generation_effect_model.mjs'
+      - 'reference/nonstop_generation_model.mjs'
+      - 'reference/nonstop_fresh_activation_model.mjs'
+      - 'reference/nonstop_freshness_model.mjs'
+      - 'reference/nonstop_candidate_attestation_model.mjs'
+      - 'reference/nonstop_log_model.mjs'
+      - 'reference/nonstop_certified_fence.py'
+      - 'reference/nonstop_certified_fence_model.mjs'
+      - 'reference/nonstop_voter_model.mjs'
+      - 'reference/nonstop_manifest_interop.py'
+      - 'reference/nonstop_manifest_model.mjs'
+      - 'reference/nonstop_full_restore_crash.py'
+      - 'reference/nonstop_full_restore_model.mjs'
+      - 'reference/NonStopAdmission.java'
+      - 'reference/nonstop_host_parity.py'
+      - 'reference/nonstop_install_model.mjs'
+      - 'reference/nonstop_atomic_history.mjs'
+      - 'reference/nonstop_recovery_authority.mjs'
+      - 'reference/nonstop_fencing.smt2'
+      - '.github/workflows/nonstop-fenced-store.yml'
+permissions:
+  contents: read
+jobs:
+  local-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and test
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain)"
+          python3 reference/nonstop_fenced_store.py
+          python3 reference/nonstop_process_test.py
+          python3 reference/nonstop_checkpoint_test.py
+          python3 reference/nonstop_strict_checkpoint.py
+          python3 reference/nonstop_install.py
+          python3 reference/nonstop_full_restore.py
+          python3 reference/nonstop_manifest.py
+          python3 reference/nonstop_voter.py
+          python3 reference/nonstop_log.py
+          python3 reference/nonstop_freshness.py
+          python3 reference/nonstop_fresh_activation.py
+          python3 reference/nonstop_protocol_upgrade.py
+          python3 reference/nonstop_upgrade_barrier.py
+          python3 reference/nonstop_upgrade_crash.py
+          node reference/nonstop_protocol_upgrade_model.mjs
+          node reference/nonstop_upgrade_barrier_model.mjs
+          node reference/nonstop_barrier_release_model.mjs
+          node reference/nonstop_upgrade_receipt_model.mjs
+          python3 reference/nonstop_generation.py
+          python3 reference/nonstop_generation_effect.py
+          node reference/nonstop_generation_effect_model.mjs
+          node reference/nonstop_generation_model.mjs
+          node reference/nonstop_fresh_activation_model.mjs
+          node reference/nonstop_freshness_model.mjs
+          node reference/nonstop_candidate_attestation_model.mjs
+          node reference/nonstop_log_model.mjs
+          python3 reference/nonstop_certified_fence.py
+          node reference/nonstop_certified_fence_model.mjs
+          node reference/nonstop_voter_model.mjs
+          python3 reference/nonstop_manifest_interop.py
+          node reference/nonstop_manifest_model.mjs
+          python3 reference/nonstop_full_restore_crash.py
+          node reference/nonstop_full_restore_model.mjs
+          python3 reference/nonstop_host_parity.py
+          node reference/nonstop_install_model.mjs
+          node reference/nonstop_atomic_history.mjs
+          node reference/nonstop_recovery_authority.mjs
+      - name: Verify SMT obligation ledger
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3=4.8.12-3.1build1
+          timeout 30 z3 -smt2 reference/nonstop_fencing.smt2 > /tmp/nonstop-fencing-results
+          printf 'unsat\nunsat\nunsat\nsat\nsat\n' | diff - /tmp/nonstop-fencing-results
+          cat /tmp/nonstop-fencing-results
