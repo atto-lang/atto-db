@@ -8,6 +8,7 @@ on:
       - 'formal/dto_mp_tag_admission.smt2'
       - 'formal/dto_mp_machine_bounds.smt2'
       - 'formal/dto_mp_i64_roundtrip.smt2'
+      - 'formal/dto_decimal_negative_i64.smt2'
       - '.github/workflows/dto-native-cross-product.yml'
 permissions:
   contents: read
@@ -68,3 +69,11 @@ jobs:
           printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-roundtrip-expected
           cat /tmp/dto-roundtrip-actual
           cmp /tmp/dto-roundtrip-expected /tmp/dto-roundtrip-actual
+      - name: Signed machine-width decimal accumulation proof
+        run: |
+          set -eu
+          test "$(git hash-object formal/dto_decimal_negative_i64.smt2)" = 97f61bb23e1e1648b96f41d1fd6eae3cad4a443a
+          timeout 30 z3 -smt2 formal/dto_decimal_negative_i64.smt2 > /tmp/dto-decimal-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-decimal-expected
+          cat /tmp/dto-decimal-actual
+          cmp /tmp/dto-decimal-expected /tmp/dto-decimal-actual
