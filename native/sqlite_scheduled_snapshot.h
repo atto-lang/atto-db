@@ -4,6 +4,7 @@
 /* Trusted, serialized caller only. The disk path is an exclusive disposable
  * snapshot, never a live sync store. No background thread or guest binding. */
 typedef struct atto_sqlite_snapshot_driver atto_sqlite_snapshot_driver;
+typedef struct atto_snapshot_budget atto_snapshot_budget;
 typedef struct {
  uint64_t interval, threshold, retry_base, retry_cap;
  int max_pages;
@@ -22,11 +23,31 @@ atto_sqlite_status atto_snapshot_driver_open(const char *,atto_sqlite_snapshot_p
  * private directory owned by euid. One cooperating driver per directory.
  * No nonparticipating writers, path replacement, or fork with live handles. */
 atto_sqlite_status atto_snapshot_driver_open_exclusive(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_sqlite_snapshot_driver **);
+/* Shared process-local main-image admission. Thread-safe reserve/release
+ * across distinct drivers; driver calls remain serialized. Pool lifetime
+ * must outlive all users, including in-flight opens. Destroy only quiescent.
+ * Not RSS, allocator, journal, temp or page-cache accounting. */
+atto_sqlite_status atto_snapshot_budget_create(uint64_t,atto_snapshot_budget **);
+atto_sqlite_status atto_snapshot_budget_usage(const atto_snapshot_budget *,uint64_t *);
+atto_sqlite_status atto_snapshot_budget_destroy(atto_snapshot_budget **);
+atto_sqlite_status atto_snapshot_driver_open_budgeted(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_bytes,atto_sqlite_snapshot_driver **);
+/* Dynamic mode reserves only live capacity at open. Each isolated capture
+ * reserves extra_bytes until completion, cancellation, or teardown.
+ * Retry on pool contention; the active capture budget cannot change. */
+atto_sqlite_status atto_snapshot_driver_open_dynamic(const char *,atto_sqlite_snapshot_policy,uint64_t,atto_snapshot_budget *,uint64_t capture_limit,atto_sqlite_snapshot_driver **);
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver *,uint64_t,const char *,const uint8_t[32],const char *,int64_t,const void *,size_t);
 atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver *,uint64_t,int,int);
 /* One bounded page batch per invocation; source writes are backpressured
  * while a copy is live. Caller yields between batches. Not a wall-time bound. */
 atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_driver *,uint64_t,int,int);
+/* Opt-in private capture; extra_bytes caps the additional main database,
+ * not total RAM. Synchronous capture, writes allowed BETWEEN disk batches.
+ * A live copy must continue in its original mode. */
+atto_snapshot_tick atto_snapshot_driver_tick_isolated(atto_sqlite_snapshot_driver *,uint64_t,int,int,uint64_t extra_bytes);
+/* Dynamic drivers only: fall back to frozen page batches when clone
+ * admission fails, or when starting a new drain copy. Continue the actual
+ * active mode; retry and uncertainty rules are unchanged. No RSS guarantee. */
+atto_snapshot_tick atto_snapshot_driver_tick_adaptive(atto_sqlite_snapshot_driver *,uint64_t,int,int,uint64_t);
 /* Cancel an incomplete copy and roll back its destination; schedule retry. */
 atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver *,uint64_t);
 atto_sqlite_status atto_snapshot_driver_progress(const atto_sqlite_snapshot_driver *,atto_snapshot_progress *);
