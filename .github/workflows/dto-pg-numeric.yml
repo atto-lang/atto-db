@@ -1,0 +1,64 @@
+name: PostgreSQL finite NUMERIC host reference
+on:
+  pull_request:
+    paths:
+      - reference/dto_pg_numeric.py
+      - tests/test_dto_pg_numeric.py
+      - formal/dto_pg_numeric_grouping.smt2
+      - .github/workflows/dto-pg-numeric.yml
+  push:
+    branches: [test/dto-pg-numeric-reference-20261210]
+permissions:
+  contents: read
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  pg17:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: numeric_test
+          POSTGRES_PASSWORD: local-fixture-only
+          POSTGRES_DB: numeric_test
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify source, compare host and live PostgreSQL bytes
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PG_NUMERIC_TEST_DSN: postgresql://numeric_test:local-fixture-only@127.0.0.1:55437/numeric_test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object reference/dto_pg_numeric.py)" = b6b2a4834067cfa7b267df8f5b96a89cf08c0701
+          test "$(git hash-object tests/test_dto_pg_numeric.py)" = bc9f9c2db48032842c12d639b72d6fca1af87442
+          python3 -m venv "$RUNNER_TEMP/pg-numeric-venv"
+          "$RUNNER_TEMP/pg-numeric-venv/bin/python" -m pip install 'psycopg[binary]==3.2.10'
+          PYTHONPATH=reference "$RUNNER_TEMP/pg-numeric-venv/bin/python" -B tests/test_dto_pg_numeric.py | tee "$RUNNER_TEMP/numeric-receipt"
+          grep -Fx 'PG_NUMERIC_HOST_PASS cases=45865 malformed=11297' "$RUNNER_TEMP/numeric-receipt"
+          grep -Fx 'PG17_NUMERIC_SEND_PASS cases=2698' "$RUNNER_TEMP/numeric-receipt"
+      - name: Prove base-10000 grouping lemmas
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3=4.8.12-3.1build1
+          test "$(git hash-object formal/dto_pg_numeric_grouping.smt2)" = 4497f4ea9f15dd66fe2caaef3cbba7db982642d9
+          timeout 30 z3 -smt2 formal/dto_pg_numeric_grouping.smt2 > "$RUNNER_TEMP/actual"
+          { for i in $(seq 1 7); do echo unsat; done; for i in $(seq 1 3); do echo sat; done; } > "$RUNNER_TEMP/expected"
+          cmp "$RUNNER_TEMP/actual" "$RUNNER_TEMP/expected"
+          cat "$RUNNER_TEMP/actual"
+          test -z "$(git status --porcelain)"
