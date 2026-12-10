@@ -18,7 +18,8 @@ struct atto_sqlite_snapshot_driver {
  atto_snapshot_copy *copy;
  uint64_t cut;
  atto_snapshot_budget *budget;
- uint64_t reserved,capture_limit;
+ uint64_t reserved,capture_limit,capture_charge;
+ int dynamic_capture;
  atto_sqlite_snapshot_policy p;
  uint64_t now,committed,durable,dirty_since,retry_at,delay;
  int uncertain,draining,failed,lock_fd;
@@ -46,6 +47,12 @@ static int reserve_budget(atto_snapshot_budget*b,uint64_t n){
  return 1;
 }
 static void release_budget(atto_snapshot_budget*b,uint64_t n){(void)atomic_fetch_sub(&b->used,n);}
+/* Release only after the private image has been destroyed. All driver
+ * operations are serialized, including this helper. */
+static void release_capture(atto_sqlite_snapshot_driver*d){
+ atto_sqlite_close(d->capture);d->capture=NULL;
+ if(d->capture_charge){release_budget(d->budget,d->capture_charge);d->capture_charge=0;}
+}
 static uint64_t sat_add(uint64_t a,uint64_t b){return a>UINT64_MAX-b?UINT64_MAX:a+b;}
 static int valid(atto_sqlite_snapshot_policy p){
  return p.interval&&p.threshold&&p.retry_base&&p.retry_cap>=p.retry_base&&p.max_pages>0&&p.max_bytes;
@@ -122,6 +129,16 @@ atto_sqlite_status atto_snapshot_driver_open_budgeted(const char*path,atto_sqlit
  if(rc!=ATTO_SQLITE_OK){release_budget(b,total);return rc;}
  (*out)->budget=b;(*out)->reserved=total;(*out)->capture_limit=capture_bytes;return ATTO_SQLITE_OK;
 }
+/* Unlike fixed headroom, this reserves only the live image at open.
+ * Additional capture capacity is acquired immediately before cloning. */
+atto_sqlite_status atto_snapshot_driver_open_dynamic(const char*path,atto_sqlite_snapshot_policy p,uint64_t now,atto_snapshot_budget*b,uint64_t capture_limit,atto_sqlite_snapshot_driver**out){
+ if(!out)return ATTO_SQLITE_INVALID;
+ *out=NULL;
+ if(!capture_limit)return ATTO_SQLITE_INVALID;
+ atto_sqlite_status rc=atto_snapshot_driver_open_budgeted(path,p,now,b,0,out);
+ if(rc==ATTO_SQLITE_OK){(*out)->dynamic_capture=1;(*out)->capture_limit=capture_limit;}
+ return rc;
+}
 atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver*d,uint64_t now,const char*id,const uint8_t digest[32],const char*key,int64_t expected,const void*data,size_t bytes){
  atto_sqlite_result r={ATTO_SQLITE_INVALID,0,0};
  if(!d||now<d->now)return r;
@@ -139,7 +156,7 @@ atto_sqlite_result atto_snapshot_driver_put(atto_sqlite_snapshot_driver*d,uint64
  }else if(r.status==ATTO_SQLITE_UNKNOWN){
   d->uncertain=1;
   if(d->copy)(void)atto_snapshot_copy_cancel(&d->copy);
-  atto_sqlite_close(d->capture);d->capture=NULL;
+  release_capture(d);
  }
  return r;
 }
@@ -167,7 +184,7 @@ atto_snapshot_tick atto_snapshot_driver_tick(atto_sqlite_snapshot_driver*d,uint6
 }
 static atto_snapshot_tick settle_copy(atto_sqlite_snapshot_driver*d,atto_copy_result r){
  if(r==COPY_MORE)return SNAP_COPYING;
- atto_sqlite_close(d->capture);d->capture=NULL;
+ release_capture(d);
  if(r==COPY_PUBLISHED){d->durable=d->cut;d->retry_at=0;d->delay=d->p.retry_base;return SNAP_PUBLISHED;}
  if(r==COPY_UNKNOWN){d->uncertain=1;return SNAP_UNKNOWN;}
  if(r==COPY_ERROR){d->failed=1;return SNAP_ERROR;}
@@ -177,14 +194,16 @@ static atto_snapshot_tick settle_copy(atto_sqlite_snapshot_driver*d,atto_copy_re
 }
 /* One backup_step per call. Freeze source mutations for the whole copy,
  * so the copied bytes and captured watermark cannot diverge. */
-static atto_snapshot_tick tick_copy(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages,int isolated,uint64_t extra_bytes){
+static atto_snapshot_tick tick_copy(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages,int isolated,uint64_t extra_bytes,int adaptive){
  if(!d||now<d->now||pages<=0||(force!=0&&force!=1))return SNAP_INVALID;
  if(d->uncertain)return SNAP_UNKNOWN;
  if(d->failed)return SNAP_ERROR;
+ if(adaptive)isolated=d->copy?(d->capture!=NULL):!d->draining;
  if(d->copy&&((d->capture!=NULL)!=isolated))return SNAP_INVALID;
+ if(d->copy&&d->dynamic_capture&&isolated&&extra_bytes!=d->capture_charge)return SNAP_INVALID;
  if(now==UINT64_MAX){
   atto_copy_result rc=d->copy?atto_snapshot_copy_cancel(&d->copy):COPY_RETRY;
-  atto_sqlite_close(d->capture);d->capture=NULL;
+  release_capture(d);
   if(rc==COPY_UNKNOWN){d->uncertain=1;return SNAP_UNKNOWN;}
   d->failed=1;return SNAP_EXHAUSTED;
  }
@@ -194,10 +213,19 @@ static atto_snapshot_tick tick_copy(atto_sqlite_snapshot_driver*d,uint64_t now,i
   if(now<d->retry_at)return SNAP_BACKOFF;
   if(!force&&!d->draining&&d->committed-d->durable<d->p.threshold&&now-d->dirty_since<d->p.interval)return SNAP_NOT_DUE;
   if(isolated){
-   atto_sqlite_status rc=atto_snapshot_clone_memory(d->memory,d->p.max_pages,extra_bytes,&d->capture);
-   if(rc==ATTO_SQLITE_BACKPRESSURE)return settle_copy(d,COPY_RETRY);
-   if(rc==ATTO_SQLITE_UNKNOWN)return settle_copy(d,COPY_UNKNOWN);
-   if(rc!=ATTO_SQLITE_OK)return settle_copy(d,COPY_ERROR);
+   if(d->dynamic_capture){
+    if(!reserve_budget(d->budget,extra_bytes)){
+     if(!adaptive)return settle_copy(d,COPY_RETRY);
+     isolated=0;
+    }else d->capture_charge=extra_bytes;
+   }
+   if(isolated){
+    atto_sqlite_status rc=atto_snapshot_clone_memory(d->memory,d->p.max_pages,extra_bytes,&d->capture);
+    if(rc==ATTO_SQLITE_BACKPRESSURE&&adaptive){release_capture(d);isolated=0;}
+    else if(rc==ATTO_SQLITE_BACKPRESSURE)return settle_copy(d,COPY_RETRY);
+    else if(rc==ATTO_SQLITE_UNKNOWN)return settle_copy(d,COPY_UNKNOWN);
+    else if(rc!=ATTO_SQLITE_OK)return settle_copy(d,COPY_ERROR);
+   }
   }
   atto_sqlite_status s=atto_snapshot_copy_start(d->capture?d->capture:d->memory,d->disk,&d->copy);
   if(s!=ATTO_SQLITE_OK)return settle_copy(d,COPY_ERROR);
@@ -206,13 +234,20 @@ static atto_snapshot_tick tick_copy(atto_sqlite_snapshot_driver*d,uint64_t now,i
  return settle_copy(d,atto_snapshot_copy_step(&d->copy,pages));
 }
 atto_snapshot_tick atto_snapshot_driver_tick_incremental(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages){
- return tick_copy(d,now,force,pages,0,0);
+ return tick_copy(d,now,force,pages,0,0,0);
 }
 /* Capture itself is synchronous, bounded by page/byte admission; subsequent
  * disk batches use only the immutable private image. */
 atto_snapshot_tick atto_snapshot_driver_tick_isolated(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages,uint64_t extra_bytes){
  if(!extra_bytes||!d||(d->budget&&extra_bytes>d->capture_limit))return SNAP_INVALID;
- return tick_copy(d,now,force,pages,1,extra_bytes);
+ return tick_copy(d,now,force,pages,1,extra_bytes,0);
+}
+/* Adaptive dynamic mode: prefer an isolated image; if main-image capacity
+ * is unavailable, freeze source mutations and copy directly. During drain,
+ * avoid a new clone entirely. A live backup retains its original mode. */
+atto_snapshot_tick atto_snapshot_driver_tick_adaptive(atto_sqlite_snapshot_driver*d,uint64_t now,int force,int pages,uint64_t extra_bytes){
+ if(!d||!d->dynamic_capture||!extra_bytes||extra_bytes>d->capture_limit)return SNAP_INVALID;
+ return tick_copy(d,now,force,pages,1,extra_bytes,1);
 }
 atto_snapshot_tick atto_snapshot_driver_cancel_copy(atto_sqlite_snapshot_driver*d,uint64_t now){
  if(!d||!d->copy||now<d->now||now==UINT64_MAX)return SNAP_INVALID;
@@ -254,7 +289,7 @@ atto_sqlite_status atto_snapshot_driver_finish_shutdown(atto_sqlite_snapshot_dri
  atto_snapshot_driver_close(d);*owner=NULL;return ATTO_SQLITE_OK;
 }
 void atto_snapshot_driver_close(atto_sqlite_snapshot_driver*d){
- if(d){if(d->copy)(void)atto_snapshot_copy_cancel(&d->copy);atto_sqlite_close(d->capture);atto_sqlite_close(d->memory);atto_sqlite_close(d->disk);
+ if(d){if(d->copy)(void)atto_snapshot_copy_cancel(&d->copy);release_capture(d);atto_sqlite_close(d->memory);atto_sqlite_close(d->disk);
 #if defined(__linux__)
  if(d->lock_fd>=0)(void)close(d->lock_fd);
 #endif
