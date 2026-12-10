@@ -88,7 +88,7 @@ permissions:
   contents: read
 jobs:
   local-storage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -99,7 +99,10 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain)"
           python3 reference/nonstop_fenced_store.py
           python3 reference/nonstop_process_test.py
           python3 reference/nonstop_checkpoint_test.py
@@ -139,8 +142,9 @@ jobs:
           node reference/nonstop_recovery_authority.mjs
       - name: Verify SMT obligation ledger
         run: |
-          sudo apt-get update
-          sudo apt-get install -y z3
-          z3 reference/nonstop_fencing.smt2 > /tmp/nonstop-fencing-results
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3=4.8.12-3.1build1
+          timeout 30 z3 -smt2 reference/nonstop_fencing.smt2 > /tmp/nonstop-fencing-results
           printf 'unsat\nunsat\nunsat\nsat\nsat\n' | diff - /tmp/nonstop-fencing-results
           cat /tmp/nonstop-fencing-results
