@@ -1,0 +1,32 @@
+; C reader's exact mathematical conversion expression and byte-fold bound.
+(set-logic QF_LIA)
+(declare-const bits Int)
+(assert (and (>= bits 0) (<= bits 18446744073709551615)))
+(define-fun max () Int 9223372036854775807)
+(define-fun delta () Int (- 18446744073709551615 bits))
+(define-fun value () Int (ite (<= bits max) bits (- (- 1) delta)))
+; In negative branch, cast of delta and signed subtraction are in range.
+(push)
+(assert (> bits max))
+(assert (or (< delta 0) (> delta max) (< value (- 9223372036854775808)) (> value (- 1))))
+(check-sat)
+(pop)
+; Exact two's complement decoding in both branches.
+(push)
+(assert (distinct value (ite (<= bits max) bits (- bits 18446744073709551616))))
+(check-sat)
+(pop)
+; One unsigned byte append is non-wrapping given <=56-bit prefix.
+(push)
+(declare-const acc Int)
+(declare-const byte Int)
+(assert (and (>= acc 0) (< acc 72057594037927936) (>= byte 0) (<= byte 255)))
+(assert (> (+ (* 256 acc) byte) 18446744073709551615))
+(check-sat)
+(pop)
+; An incorrect negative mapping omitting the minus-one is observable.
+(push)
+(assert (> bits max))
+(assert (distinct (- delta) value))
+(check-sat)
+(pop)
