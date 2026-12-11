@@ -1,0 +1,25 @@
+name: SQLite live cursor reference
+on:
+  pull_request:
+    paths:
+      - 'tests/test_live_cursor_reference.py'
+      - 'docs/local-relational-sessions-v1.md'
+      - '.github/workflows/sqlite-live-cursor-reference.yml'
+  push:
+    branches: [main, 'feat/live-relational-cursor-reference-20261211']
+    paths:
+      - 'tests/test_live_cursor_reference.py'
+      - 'docs/local-relational-sessions-v1.md'
+      - '.github/workflows/sqlite-live-cursor-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_live_cursor_reference.py
+      - run: python3 -O -m unittest discover -s tests -p test_live_cursor_reference.py
