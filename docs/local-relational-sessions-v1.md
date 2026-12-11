@@ -32,3 +32,15 @@ The test uses a disposable SQLite WAL database with two connections and a fixed 
 - atto-poc/atto-durable-objects.atto #9 is the actor projection reference, not a replacement query/session API. Preserve its ownership and fencing rules.
 - Existing legacy ODB1 WAL/shard proposals remain separate storage-engine work; reconcile if a future adapter shares those interfaces.
 - Next: test transaction-group publication, retention and generation invalidation, bounded snapshot and delta resources; then wire the typed SQL checker into the parser/typechecker and execute guest programs against the canonical host on Java and Rust before expanding to LLVM, Forge, .NET, Cranelift and Wasm profiles. Every profile reports actual compiled guest evidence separately from host tests.
+
+## Wave 2: grouped publication and cursor recovery
+
+The additive `test_live_cursor_group_reference.py` uses a separate disposable database with explicit mutation groups, one monotonic sequence per committed group, and a projection plus sequence saved in the same SQLite transaction. It tests 1024 histories / 2048 two-row transactions / 10240 comparisons per execution, an injected exception between projection and cursor update with reopen, and rejection of retention, generation and missing-group mismatches. Group limits and two-key fixture domain are explicit. No production schema, authorization, sequence-exhaustion, malformed persisted payload, OS-process crash or power-loss claim. Test reset deliberately resets counters only between independent histories.
+
+The separate abstract model `test_live_cursor_model.py` explores all 3555 states and 35550 transitions within a two-row, three-commit, two-generation bound. Projection/cursor split, ignored retention, and ignored generation mutant variants are detected. This is bounded exhaustive model checking, not a general theorem or a refinement proof of the full provider.
+
+Run both modes for all three files:
+    python -m unittest discover -s tests -p 'test_live_cursor*.py'
+    python -O -m unittest discover -s tests -p 'test_live_cursor*.py'
+
+Both executed locally on SQLite 3.46.1, eight tests per mode. Test blobs: grouped reference 290d7dd69b31436f283bb91abae2667914bab3f7, model 623070ad71ed4f9f15087e8e1ce0adc6ff59edc6. Actual compiler integration, durable actor state mutation in the same transaction, arbitrary query semantics, concurrent consumers and authenticated stream identities remain unqualified.
