@@ -55,6 +55,21 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.make_plan(), plan(self.b,self.b,d,"test"))
         self.assertNotEqual(digest(normalize(self.b)), digest(normalize(self.d)))
 
+    def test_canonical_hash_vectors(self):
+        self.assertEqual(digest(normalize(self.b)), "bddde3ffb2851adb041a2e16f931af542f01569d2963ec1cba1c46b240d100be")
+        self.assertEqual(digest(normalize(self.d)), "8a70ffa25d72a0e1fc940516fbe0adfa4942ea0577f3386aaf15291019a111f4")
+
+    def test_explicit_autocommit_mode(self):
+        if not hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL"):
+            self.skipTest("requires Python 3.12 or later")
+        c = sqlite3.connect(":memory:", autocommit=True)
+        self.addCleanup(c.close)
+        self.seed(c)
+        p = plan(self.b, inspect(c,self.b),self.d,"test")
+        apply(c,self.b,self.d,"test",p)
+        self.assertFalse(c.in_transaction)
+        self.assertEqual(inspect(c,self.d),normalize(self.d))
+
     def test_wrong_environment_and_tampering(self):
         p = self.make_plan()
         with self.assertRaises(ValueError):
