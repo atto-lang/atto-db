@@ -46,10 +46,14 @@ def column(f):
     return quote(f["name"]) + " " + KINDS[f["type"]] + ("" if f["nullable"] else " NOT NULL")
 
 
+def require_disposable(conn):
+    if any(name not in ("main", "temp") or path for _, name, path in conn.execute("PRAGMA database_list")) or conn.execute("SELECT count(*) FROM temp.sqlite_schema").fetchone()[0]:
+        raise ValueError("only disposable pathless databases supported")
+
+
 def inspect(conn, identities):
     """Read only; external identity map is explicit, never guessed from names."""
-    if any(name not in ("main", "temp") or path for _, name, path in conn.execute("PRAGMA database_list")) or conn.execute("SELECT count(*) FROM temp.sqlite_schema").fetchone()[0]:
-        raise ValueError("only disposable memory databases supported")
+    require_disposable(conn)
     expected = normalize(identities)
     o = expected["objects"][0]
     entries = conn.execute("SELECT type,name,sql FROM main.sqlite_schema ORDER BY name").fetchall()
@@ -102,6 +106,7 @@ def apply(conn, baseline, desired, environment, approved):
     """Execute only regenerated SQL under an exclusive writer transaction."""
     if conn.in_transaction:
         raise ValueError("caller already in transaction")
+    require_disposable(conn)
     conn.execute("BEGIN IMMEDIATE")
     try:
         actual = inspect(conn, baseline)
@@ -112,8 +117,9 @@ def apply(conn, baseline, desired, environment, approved):
             conn.execute(stmt)
         if inspect(conn, desired) != normalize(desired):
             raise ValueError("postcondition failed")
-        conn.commit()
+        conn.execute("COMMIT")
         return dict(plan_hash=fresh["plan_hash"], verified_schema=fresh["desired"])
     except BaseException:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         raise
