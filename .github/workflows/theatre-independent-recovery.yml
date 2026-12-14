@@ -1,0 +1,32 @@
+name: Theatre independent participant recovery (HOST_WITNESS)
+on:
+  pull_request:
+    paths:
+      - 'tests/test_live_cursor_theatre_independent.py'
+      - '.github/workflows/theatre-independent-recovery.yml'
+  push:
+    branches: ['test/theatre-independent-participant-recovery-20261214',main]
+    paths:
+      - 'tests/test_live_cursor_theatre_independent.py'
+      - '.github/workflows/theatre-independent-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Bind exact checkout and test both execution modes
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(uname -s)" = Linux
+          git hash-object tests/test_live_cursor_theatre_independent.py
+          python3 tests/test_live_cursor_theatre_independent.py
+          python3 -O tests/test_live_cursor_theatre_independent.py
