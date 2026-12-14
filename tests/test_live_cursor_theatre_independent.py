@@ -17,8 +17,11 @@ TX = "transfer-1"
 AMOUNT = 7
 
 
-def connect(path):
-    db = sqlite3.connect(path, isolation_level=None, timeout=10)
+def connect(path, *, create=False):
+    if not create and not path.is_file():
+        raise ValueError("missing provisioned store")
+    db = sqlite3.connect(path.resolve().as_uri() + ("?mode=rwc" if create else "?mode=rw"),
+                         uri=True, isolation_level=None, timeout=10)
     db.execute("PRAGMA synchronous=FULL")
     db.execute("PRAGMA foreign_keys=ON")
     return db
@@ -28,13 +31,15 @@ def provision(path, ddl):
     # Fixture provisioning only. Recovery uses existing files, never this function.
     if path.exists():
         raise ValueError("already provisioned")
-    with closing(connect(path)) as db:
+    with closing(connect(path, create=True)) as db:
         if db.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
             raise RuntimeError("WAL unavailable")
         db.executescript(ddl)
 
 
 def manifest(n):
+    if n not in (3, 5):
+        raise ValueError("unsupported fixture size")
     return tuple((i, 1, -AMOUNT if i == 0 else AMOUNT if i == 1 else 0)
                  for i in range(n))
 
@@ -64,6 +69,8 @@ def atomic(path, fn, cut=lambda _: None):
 
 
 def participant(root, i):
+    if type(i) is not int or not 0 <= i < 5:
+        raise ValueError("invalid fixture participant")
     return root / ("participant-%d.sqlite" % i)
 
 
@@ -303,6 +310,19 @@ class IndependentParticipants(unittest.TestCase):
                 self.assertEqual(settle(root,n,i),"abort")
             self.assertEqual(snapshot(root,n)[2],((("abort",),),)*n)
         print("16 competing durable decisions; 2 partial-prepare aborts")
+
+    def test_missing_store_fails_closed(self):
+        root=self.fresh(3)
+        p=participant(root,0)
+        p.unlink()
+        with self.assertRaisesRegex(ValueError,"missing provisioned store"):
+            collect_prepare(root,3,0)
+        self.assertFalse(p.exists())
+        c=coordinator(root)
+        c.unlink()
+        with self.assertRaisesRegex(ValueError,"missing provisioned store"):
+            read_tx(root,3)
+        self.assertFalse(c.exists())
 
     @unittest.skipUnless(os.name=="posix","requires POSIX SIGKILL")
     def test_real_crash_boundaries(self):
