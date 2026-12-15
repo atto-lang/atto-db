@@ -126,9 +126,11 @@ def finish_read(root,n):
 
 def apply(root,i,cut=lambda _:None):
     require_participant(root,i)
-    if phase(root,"w") not in ("commit","done"):return "blocked"
+    state=phase(root,"w")
+    if state not in ("commit","done"):return "blocked"
     def f(db):
         if db.execute("SELECT 1 FROM applied WHERE id='w'").fetchone():return "applied"
+        if state=="done":raise ValueError("completed write missing durable marker")
         if db.execute("SELECT phase FROM reservation WHERE id='w'").fetchone()!=("held",):return "blocked"
         before=db.execute("SELECT value FROM actor WHERE slot=1").fetchone()[0]
         delta=-7 if i==0 else 7 if i==1 else 0
