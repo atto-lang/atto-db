@@ -54,7 +54,7 @@ def local_claim(root,op,i,cut=lambda _:None):
         old=db.execute("SELECT phase FROM reservation WHERE id=?",(op,)).fetchone()
         if old: return old[0]
         if db.execute("SELECT 1 FROM reservation WHERE phase='held'").fetchone(): return "busy"
-        db.execute("INSERT INTO reservation VALUES(?,'held')",(op,))
+        if db.execute("INSERT INTO reservation VALUES(?,'held')",(op,)).rowcount!=1 or db.execute("SELECT phase FROM reservation WHERE id=?",(op,)).fetchone()!=("held",):raise ValueError("claim not durable")
         return "held"
     return atomic(root/str(i),f,cut)
 
@@ -68,7 +68,7 @@ def transition(root,op,old,new):
         row=db.execute("SELECT phase FROM operation WHERE id=?",(op,)).fetchone()
         if row==(new,):return new
         if row!=(old,):return "blocked"
-        db.execute("UPDATE operation SET phase=? WHERE id=?",(new,op))
+        if db.execute("UPDATE operation SET phase=? WHERE id=?",(new,op)).rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id=?",(op,)).fetchone()!=(new,):raise ValueError("transition not durable")
         return new
     return atomic(root/"coordinator",f)
 
@@ -89,6 +89,7 @@ def read_sample(root,i):
         old=db.execute("SELECT value FROM sample WHERE i=?",(i,)).fetchone()
         if old and old!=(v,):raise ValueError("sample changed")
         db.execute("INSERT OR IGNORE INTO sample VALUES(?,?)",(i,v))
+        if db.execute("SELECT value FROM sample WHERE i=?",(i,)).fetchone()!=(v,):raise ValueError("sample not durable")
         return "sampled"
     return atomic(root/"coordinator",persist)
 
@@ -97,7 +98,7 @@ def finish_read(root,n):
         if db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("active",):return None
         rows=list(db.execute("SELECT i,value FROM sample ORDER BY i"))
         if [i for i,_ in rows]!=list(range(n)):return None
-        db.execute("UPDATE operation SET phase='done' WHERE id='r'")
+        if db.execute("UPDATE operation SET phase='done' WHERE id='r'").rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("done",):raise ValueError("read completion not durable")
         return tuple(v for _,v in rows)
     return atomic(root/"coordinator",f)
 
@@ -106,8 +107,11 @@ def apply(root,i,cut=lambda _:None):
     def f(db):
         if db.execute("SELECT 1 FROM applied WHERE id='w'").fetchone():return "applied"
         if db.execute("SELECT phase FROM reservation WHERE id='w'").fetchone()!=("held",):return "blocked"
-        db.execute("UPDATE actor SET value=value+?",(-7 if i==0 else 7 if i==1 else 0,))
-        db.execute("INSERT INTO applied VALUES('w')")
+        before=db.execute("SELECT value FROM actor WHERE slot=1").fetchone()[0]
+        delta=-7 if i==0 else 7 if i==1 else 0
+        if db.execute("UPDATE actor SET value=value+? WHERE slot=1",(delta,)).rowcount!=1:raise ValueError("effect suppressed")
+        if db.execute("INSERT INTO applied VALUES('w')").rowcount!=1:raise ValueError("marker suppressed")
+        if db.execute("SELECT value FROM actor WHERE slot=1").fetchone()!=(before+delta,) or db.execute("SELECT id FROM applied WHERE id='w'").fetchone()!=("w",):raise ValueError("effect readback mismatch")
         return "applied"
     return atomic(root/str(i),f,cut)
 
@@ -119,7 +123,7 @@ def release(root,op,i,cut=lambda _:None):
     if phase(root,op) not in ("done","abort"):return "blocked"
     # Tombstone even a resource that was never acquired.
     def f(db):
-        db.execute("INSERT INTO reservation VALUES(?,'released') ON CONFLICT(id) DO UPDATE SET phase='released'",(op,))
+        if db.execute("INSERT INTO reservation VALUES(?,'released') ON CONFLICT(id) DO UPDATE SET phase='released'",(op,)).rowcount!=1 or db.execute("SELECT phase FROM reservation WHERE id=?",(op,)).fetchone()!=("released",):raise ValueError("release not durable")
         return "released"
     return atomic(root/str(i),f,cut)
 
@@ -127,6 +131,26 @@ class PartialReservations(unittest.TestCase):
     def cut(self,root,verb,op,i,where):
         p=subprocess.run([sys.executable,__file__,"child",str(root),verb,op,str(i),where],capture_output=True,timeout=15)
         self.assertEqual(p.returncode,-signal.SIGKILL,p.stderr.decode())
+    def test_suppressed_and_rewritten_transitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);setup(root,2)
+            def fault(path,ddl,action,check):
+                atomic(path,lambda db:db.execute(ddl))
+                try:
+                    with self.assertRaises(ValueError): action()
+                    check()
+                finally:atomic(path,lambda db:db.execute("DROP TRIGGER fault"))
+            fault(root/"0","CREATE TRIGGER fault BEFORE INSERT ON reservation BEGIN SELECT RAISE(IGNORE); END",lambda:claim(root,"w",0),lambda:self.assertEqual(inspect(root,0)[1],{}))
+            self.assertEqual(claim(root,"w",0),"held");self.assertEqual(claim(root,"w",1),"held")
+            fault(root/"coordinator","CREATE TRIGGER fault BEFORE UPDATE ON operation BEGIN SELECT RAISE(IGNORE); END",lambda:activate(root,"w",2),lambda:self.assertEqual(phase(root,"w"),"acquire"))
+            self.assertEqual(activate(root,"w",2),"commit")
+            fault(root/"0","CREATE TRIGGER fault BEFORE INSERT ON applied BEGIN SELECT RAISE(IGNORE); END",lambda:apply(root,0),lambda:self.assertEqual(inspect(root,0)[::2],(100,0)))
+            fault(root/"0","CREATE TRIGGER fault AFTER UPDATE ON actor BEGIN UPDATE actor SET value=99 WHERE slot=1; END",lambda:apply(root,0),lambda:self.assertEqual(inspect(root,0)[::2],(100,0)))
+            self.assertEqual(apply(root,0),"applied");self.assertEqual(apply(root,1),"applied");self.assertEqual(finish_write(root,2),"done")
+            fault(root/"0","CREATE TRIGGER fault BEFORE UPDATE ON reservation BEGIN SELECT RAISE(IGNORE); END",lambda:release(root,"w",0),lambda:self.assertEqual(inspect(root,0)[1]["w"],"held"))
+            self.assertEqual(release(root,"w",0),"released")
+        print("PARTIAL_RESERVATION_READBACK_PASS faults=5 guest_atto=0")
+
     def test_crash_acquire_apply_release(self):
         for n in (2,3):
             for where in ("before","after"):
