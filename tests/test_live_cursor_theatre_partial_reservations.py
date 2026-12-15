@@ -17,6 +17,7 @@ from threading import Barrier
 from test_live_cursor_theatre_independent import atomic, connect, provision
 
 COORD = """
+CREATE TABLE roster(slot INTEGER PRIMARY KEY CHECK(slot=1), n INTEGER NOT NULL CHECK(n IN (2,3))) STRICT;
 CREATE TABLE operation(id TEXT PRIMARY KEY, phase TEXT NOT NULL
  CHECK(phase IN ('acquire','active','commit','done','abort'))) STRICT;
 INSERT INTO operation VALUES('r','acquire'),('w','acquire');
@@ -32,12 +33,26 @@ CREATE TABLE applied(id TEXT PRIMARY KEY CHECK(id='w')) STRICT;
 def setup(root,n):
     if n not in (2,3): raise ValueError("fixture size")
     provision(root/"coordinator",COORD)
+    atomic(root/"coordinator",lambda db:db.execute("INSERT INTO roster VALUES(1,?)",(n,)))
     for i in range(n):
         path=root/str(i)
         provision(path,RESOURCE)
         atomic(path,lambda db:db.execute("INSERT INTO actor VALUES(1,?)",(100 if i==0 else 0,)))
 
+def participant_count(root):
+    with closing(connect(root/"coordinator")) as db:
+        row=db.execute("SELECT n FROM roster WHERE slot=1").fetchone()
+        if row not in ((2,),(3,)):raise ValueError("invalid durable roster")
+        return row[0]
+
+def require_count(root,n):
+    if type(n) is not int or n!=participant_count(root):raise ValueError("participant count mismatch")
+
+def require_participant(root,i):
+    if type(i) is not int or not 0<=i<participant_count(root):raise ValueError("participant outside roster")
+
 def inspect(root,i):
+    require_participant(root,i)
     with closing(connect(root/str(i))) as db:
         return (db.execute("SELECT value FROM actor").fetchone()[0],
                 dict(db.execute("SELECT id,phase FROM reservation")),
@@ -48,6 +63,7 @@ def phase(root,op):
         return db.execute("SELECT phase FROM operation WHERE id=?",(op,)).fetchone()[0]
 
 def local_claim(root,op,i,cut=lambda _:None):
+    require_participant(root,i)
     # Represents a delayed already-authorized request. A released tombstone
     # prevents re-acquisition even when a stale request reaches this store.
     def f(db):
@@ -59,6 +75,7 @@ def local_claim(root,op,i,cut=lambda _:None):
     return atomic(root/str(i),f,cut)
 
 def claim(root,op,i,cut=lambda _:None):
+    require_participant(root,i)
     if phase(root,op)!="acquire": return "decided"
     if any(inspect(root,j)[1].get(op)!="held" for j in range(i)):return "out_of_order"
     return local_claim(root,op,i,cut)
@@ -73,10 +90,12 @@ def transition(root,op,old,new):
     return atomic(root/"coordinator",f)
 
 def activate(root,op,n):
+    require_count(root,n)
     if any(inspect(root,i)[1].get(op)!="held" for i in range(n)):return "blocked"
     return transition(root,op,"acquire","active" if op=="r" else "commit")
 
 def read_sample(root,i):
+    require_participant(root,i)
     if phase(root,"r")!="active":return "blocked"
     # Reader holds an exclusive logical reservation until durable completion.
     def f(db):
@@ -94,18 +113,24 @@ def read_sample(root,i):
     return atomic(root/"coordinator",persist)
 
 def finish_read(root,n):
+    require_count(root,n)
     def f(db):
-        if db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("active",):return None
+        state=db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()
+        if state not in (("active",),("done",)):return None
         rows=list(db.execute("SELECT i,value FROM sample ORDER BY i"))
         if [i for i,_ in rows]!=list(range(n)):return None
+        if state==("done",):return tuple(v for _,v in rows)
         if db.execute("UPDATE operation SET phase='done' WHERE id='r'").rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("done",):raise ValueError("read completion not durable")
         return tuple(v for _,v in rows)
     return atomic(root/"coordinator",f)
 
 def apply(root,i,cut=lambda _:None):
-    if phase(root,"w")!="commit":return "blocked"
+    require_participant(root,i)
+    state=phase(root,"w")
+    if state not in ("commit","done"):return "blocked"
     def f(db):
         if db.execute("SELECT 1 FROM applied WHERE id='w'").fetchone():return "applied"
+        if state=="done":raise ValueError("completed write missing durable marker")
         if db.execute("SELECT phase FROM reservation WHERE id='w'").fetchone()!=("held",):return "blocked"
         before=db.execute("SELECT value FROM actor WHERE slot=1").fetchone()[0]
         delta=-7 if i==0 else 7 if i==1 else 0
@@ -116,10 +141,12 @@ def apply(root,i,cut=lambda _:None):
     return atomic(root/str(i),f,cut)
 
 def finish_write(root,n):
+    require_count(root,n)
     if any(inspect(root,i)[2]!=1 for i in range(n)):return "blocked"
     return transition(root,"w","commit","done")
 
 def release(root,op,i,cut=lambda _:None):
+    require_participant(root,i)
     if phase(root,op) not in ("done","abort"):return "blocked"
     # Tombstone even a resource that was never acquired.
     def f(db):
@@ -131,6 +158,39 @@ class PartialReservations(unittest.TestCase):
     def cut(self,root,verb,op,i,where):
         p=subprocess.run([sys.executable,__file__,"child",str(root),verb,op,str(i),where],capture_output=True,timeout=15)
         self.assertEqual(p.returncode,-signal.SIGKILL,p.stderr.decode())
+
+    def test_pinned_roster_and_terminal_retries(self):
+        for n in (2,3):
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);setup(root,n)
+                self.assertEqual(claim(root,"r",0),"held")
+                with self.assertRaises(ValueError):activate(root,"r",1)
+                self.assertEqual(phase(root,"r"),"acquire")
+                for i in range(1,n):self.assertEqual(claim(root,"r",i),"held")
+                self.assertEqual(activate(root,"r",n),"active")
+                for i in range(n):self.assertEqual(read_sample(root,i),"sampled")
+                with self.assertRaises(ValueError):finish_read(root,1)
+                expected=(100,)+(0,)*(n-1)
+                self.assertEqual(finish_read(root,n),expected)
+                for i in range(n):
+                    self.assertEqual(release(root,"r",i),"released")
+                    self.assertEqual(claim(root,"w",i),"held")
+                self.assertEqual(activate(root,"w",n),"commit")
+                self.assertEqual(apply(root,0),"applied")
+                with self.assertRaises(ValueError):finish_write(root,1)
+                self.assertEqual(release(root,"w",0),"blocked")
+                for i in range(1,n):self.assertEqual(apply(root,i),"applied")
+                self.assertEqual(finish_write(root,n),"done")
+                for i in range(n):
+                    self.assertEqual(release(root,"w",i),"released")
+                    self.assertEqual(apply(root,i),"applied")
+                self.assertEqual(finish_read(root,n),expected)
+                self.assertEqual(finish_write(root,n),"done")
+                for i in (-1,n,True):
+                    with self.assertRaises(ValueError):claim(root,"w",i)
+                self.assertEqual(tuple(inspect(root,i)[0] for i in range(n)),(93,7)+(0,)*(n-2))
+        print("PARTIAL_RESERVATION_ROSTER_PASS configurations=2 terminal_retries=1 guest_atto=0")
+
     def test_suppressed_and_rewritten_transitions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);setup(root,2)
