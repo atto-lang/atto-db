@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import itertools
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -161,7 +163,62 @@ def release(root,op,i,cut=lambda _:None):
         return "released"
     return atomic(root/str(i),f,cut)
 
+def serial_history(read,write,final,n):
+    # Independent sequential oracle: operation intervals constrain order;
+    # samples and final balances must match execution of that order.
+    initial=(100,)+(0,)*(n-1)
+    expected=(93,7)+(0,)*(n-2)
+    intervals={"r":read[:2],"w":write}
+    if any(start>end for start,end in intervals.values()):return False
+    for order in itertools.permutations(("r","w")):
+        if intervals[order[1]][1]<intervals[order[0]][0]:continue
+        state=initial
+        valid=True
+        for op in order:
+            if op=="r":valid=valid and read[2]==state
+            else:state=expected
+        if valid and state==final:return True
+    return False
+
 class PartialReservations(unittest.TestCase):
+    def test_independent_serial_history(self):
+        for n in (2,3):
+            initial=(100,)+(0,)*(n-1);final=(93,7)+(0,)*(n-2)
+            self.assertTrue(serial_history((0,1,initial),(2,3),final,n))
+            self.assertTrue(serial_history((2,3,final),(0,1),final,n))
+            self.assertFalse(serial_history((0,3,(93,0)+(0,)*(n-2)),(1,2),final,n))
+            self.assertFalse(serial_history((0,1,final),(2,3),final,n))
+            self.assertFalse(serial_history((2,3,initial),(0,1),final,n))
+            for _ in range(8):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root=Path(tmp);setup(root,n);gate=Barrier(2)
+                    def worker(op):
+                        gate.wait(timeout=5)
+                        start=time.monotonic_ns();deadline=time.monotonic()+10
+                        for i in range(n):
+                            while True:
+                                result=claim(root,op,i)
+                                if result=="held":break
+                                if result!="busy" or time.monotonic()>deadline:
+                                    raise RuntimeError("reservation progress: "+result)
+                                time.sleep(.001)
+                        self.assertEqual(activate(root,op,n),"active" if op=="r" else "commit")
+                        if op=="r":
+                            for i in range(n):self.assertEqual(read_sample(root,i),"sampled")
+                            value=finish_read(root,n)
+                        else:
+                            for i in range(n):self.assertEqual(apply(root,i),"applied")
+                            self.assertEqual(finish_write(root,n),"done")
+                        for i in range(n):self.assertEqual(release(root,op,i),"released")
+                        end=time.monotonic_ns()
+                        return (start,end,value) if op=="r" else (start,end)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        r=pool.submit(worker,"r");w=pool.submit(worker,"w")
+                        read=r.result(timeout=15);write=w.result(timeout=15)
+                    observed=tuple(inspect(root,i)[0] for i in range(n))
+                    self.assertTrue(serial_history(read,write,observed,n),(read,write,observed))
+        print("PARTIAL_RESERVATION_HISTORY_PASS histories=16 configurations=2 negative_controls=6 guest_atto=0")
+
     def cut(self,root,verb,op,i,where):
         p=subprocess.run([sys.executable,__file__,"child",str(root),verb,op,str(i),where],capture_output=True,timeout=15)
         self.assertEqual(p.returncode,-signal.SIGKILL,p.stderr.decode())
