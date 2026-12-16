@@ -81,6 +81,9 @@ def claim(root,op,i,cut=lambda _:None):
     return local_claim(root,op,i,cut)
 
 def transition(root,op,old,new):
+    allowed={"r":{("acquire","active"),("acquire","abort")},
+             "w":{("acquire","commit"),("acquire","abort"),("commit","done")}}
+    if (old,new) not in allowed.get(op,set()):raise ValueError("invalid transition")
     def f(db):
         row=db.execute("SELECT phase FROM operation WHERE id=?",(op,)).fetchone()
         if row==(new,):return new
@@ -118,7 +121,9 @@ def finish_read(root,n):
         state=db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()
         if state not in (("active",),("done",)):return None
         rows=list(db.execute("SELECT i,value FROM sample ORDER BY i"))
-        if [i for i,_ in rows]!=list(range(n)):return None
+        if [i for i,_ in rows]!=list(range(n)):
+            if state==("done",):raise ValueError("completed read missing durable samples")
+            return None
         if state==("done",):return tuple(v for _,v in rows)
         if db.execute("UPDATE operation SET phase='done' WHERE id='r'").rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("done",):raise ValueError("read completion not durable")
         return tuple(v for _,v in rows)
@@ -142,7 +147,9 @@ def apply(root,i,cut=lambda _:None):
 
 def finish_write(root,n):
     require_count(root,n)
-    if any(inspect(root,i)[2]!=1 for i in range(n)):return "blocked"
+    if any(inspect(root,i)[2]!=1 for i in range(n)):
+        if phase(root,"w")=="done":raise ValueError("completed write missing durable markers")
+        return "blocked"
     return transition(root,"w","commit","done")
 
 def release(root,op,i,cut=lambda _:None):
@@ -190,6 +197,32 @@ class PartialReservations(unittest.TestCase):
                     with self.assertRaises(ValueError):claim(root,"w",i)
                 self.assertEqual(tuple(inspect(root,i)[0] for i in range(n)),(93,7)+(0,)*(n-2))
         print("PARTIAL_RESERVATION_ROSTER_PASS configurations=2 terminal_retries=1 guest_atto=0")
+
+    def test_terminal_state_is_monotone_and_recovery_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);setup(root,3)
+            for i in range(3):self.assertEqual(claim(root,"r",i),"held")
+            self.assertEqual(activate(root,"r",3),"active")
+            for i in range(3):self.assertEqual(read_sample(root,i),"sampled")
+            self.assertEqual(finish_read(root,3),(100,0,0))
+            with self.assertRaises(ValueError):transition(root,"r","done","acquire")
+            for i in range(3):
+                self.assertEqual(release(root,"r",i),"released")
+                self.assertEqual(claim(root,"w",i),"held")
+            self.assertEqual(activate(root,"w",3),"commit")
+            with self.assertRaises(ValueError):transition(root,"w","commit","abort")
+            for i in range(3):self.assertEqual(apply(root,i),"applied")
+            self.assertEqual(finish_write(root,3),"done")
+            with self.assertRaises(ValueError):transition(root,"w","done","acquire")
+            self.assertEqual(finish_read(root,3),(100,0,0))
+            atomic(root/"coordinator",lambda db:db.execute("DELETE FROM sample WHERE i=2"))
+            with self.assertRaises(ValueError):finish_read(root,3)
+            atomic(root/"2",lambda db:db.execute("DELETE FROM applied WHERE id='w'"))
+            with self.assertRaises(ValueError):finish_write(root,3)
+            with self.assertRaises(ValueError):apply(root,2)
+            self.assertEqual(phase(root,"w"),"done")
+            self.assertEqual(inspect(root,2)[0],0)
+        print("PARTIAL_RESERVATION_TERMINAL_PASS illegal_edges=3 missing_markers=2 guest_atto=0")
 
     def test_suppressed_and_rewritten_transitions(self):
         with tempfile.TemporaryDirectory() as tmp:
