@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 import itertools
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -82,7 +83,7 @@ def claim(root,op,i,cut=lambda _:None):
     if any(inspect(root,j)[1].get(op)!="held" for j in range(i)):return "out_of_order"
     return local_claim(root,op,i,cut)
 
-def transition(root,op,old,new):
+def transition(root,op,old,new,cut=lambda _:None):
     allowed={"r":{("acquire","active"),("acquire","abort")},
              "w":{("acquire","commit"),("acquire","abort"),("commit","done")}}
     if (old,new) not in allowed.get(op,set()):raise ValueError("invalid transition")
@@ -92,12 +93,12 @@ def transition(root,op,old,new):
         if row!=(old,):return "blocked"
         if db.execute("UPDATE operation SET phase=? WHERE id=?",(new,op)).rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id=?",(op,)).fetchone()!=(new,):raise ValueError("transition not durable")
         return new
-    return atomic(root/"coordinator",f)
+    return atomic(root/"coordinator",f,cut)
 
-def activate(root,op,n):
+def activate(root,op,n,cut=lambda _:None):
     require_count(root,n)
     if any(inspect(root,i)[1].get(op)!="held" for i in range(n)):return "blocked"
-    return transition(root,op,"acquire","active" if op=="r" else "commit")
+    return transition(root,op,"acquire","active" if op=="r" else "commit",cut)
 
 def read_sample(root,i):
     require_participant(root,i)
@@ -117,7 +118,7 @@ def read_sample(root,i):
         return "sampled"
     return atomic(root/"coordinator",persist)
 
-def finish_read(root,n):
+def finish_read(root,n,cut=lambda _:None):
     require_count(root,n)
     def f(db):
         state=db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()
@@ -129,7 +130,7 @@ def finish_read(root,n):
         if state==("done",):return tuple(v for _,v in rows)
         if db.execute("UPDATE operation SET phase='done' WHERE id='r'").rowcount!=1 or db.execute("SELECT phase FROM operation WHERE id='r'").fetchone()!=("done",):raise ValueError("read completion not durable")
         return tuple(v for _,v in rows)
-    return atomic(root/"coordinator",f)
+    return atomic(root/"coordinator",f,cut)
 
 def apply(root,i,cut=lambda _:None):
     require_participant(root,i)
@@ -147,12 +148,12 @@ def apply(root,i,cut=lambda _:None):
         return "applied"
     return atomic(root/str(i),f,cut)
 
-def finish_write(root,n):
+def finish_write(root,n,cut=lambda _:None):
     require_count(root,n)
     if any(inspect(root,i)[2]!=1 for i in range(n)):
         if phase(root,"w")=="done":raise ValueError("completed write missing durable markers")
         return "blocked"
-    return transition(root,"w","commit","done")
+    return transition(root,"w","commit","done",cut)
 
 def release(root,op,i,cut=lambda _:None):
     require_participant(root,i)
@@ -179,6 +180,32 @@ def serial_history(read,write,final,n):
             else:state=expected
         if valid and state==final:return True
     return False
+
+def process_history(root,op,n):
+    # One independent OS process performs each operation. There is no
+    # process-shared mutex or inherited SQLite connection.
+    def equal(actual,expected):
+        if actual!=expected:raise RuntimeError((actual,expected))
+    start=time.monotonic_ns()
+    deadline=time.monotonic()+10
+    for i in range(n):
+        while True:
+            result=claim(root,op,i)
+            if result=="held":break
+            if result!="busy" or time.monotonic()>deadline:
+                raise RuntimeError("reservation progress: "+result)
+            time.sleep(.001)
+    equal(activate(root,op,n),"active" if op=="r" else "commit")
+    if op=="r":
+        for i in range(n):equal(read_sample(root,i),"sampled")
+        value=finish_read(root,n)
+        if value is None:raise RuntimeError("missing read result")
+    else:
+        for i in range(n):equal(apply(root,i),"applied")
+        equal(finish_write(root,n),"done")
+    for i in range(n):equal(release(root,op,i),"released")
+    end=time.monotonic_ns()
+    return [start,end,value] if op=="r" else [start,end]
 
 class PartialReservations(unittest.TestCase):
     def test_independent_serial_history(self):
@@ -222,6 +249,51 @@ class PartialReservations(unittest.TestCase):
     def cut(self,root,verb,op,i,where):
         p=subprocess.run([sys.executable,__file__,"child",str(root),verb,op,str(i),where],capture_output=True,timeout=15)
         self.assertEqual(p.returncode,-signal.SIGKILL,p.stderr.decode())
+
+    def test_process_history_and_coordinator_crash(self):
+        for n in (2,3):
+            for trial in range(4):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root=Path(tmp);setup(root,n)
+                    gate=Barrier(2)
+                    def child(op):
+                        gate.wait(timeout=5)
+                        result=subprocess.run([sys.executable,__file__,"history",str(root),op,str(n)],
+                                              capture_output=True,text=True,timeout=20,check=True)
+                        return json.loads(result.stdout)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        read=pool.submit(child,"r");write=pool.submit(child,"w")
+                        r=read.result(timeout=25);w=write.result(timeout=25)
+                    final=tuple(inspect(root,i)[0] for i in range(n))
+                    self.assertTrue(serial_history((r[0],r[1],tuple(r[2])),w,final,n))
+            for where in ("before","after"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root=Path(tmp);setup(root,n)
+                    for i in range(n):self.assertEqual(claim(root,"w",i),"held")
+                    self.cut(root,"activate","w",n,where)
+                    self.assertEqual(phase(root,"w"),"commit" if where=="after" else "acquire")
+                    if where=="before":self.assertEqual(apply(root,0),"blocked")
+                    self.assertEqual(activate(root,"w",n),"commit")
+                    for i in range(n):
+                        self.assertEqual(apply(root,i),"applied")
+                        self.assertEqual(release(root,"w",i),"blocked")
+                    self.cut(root,"finish_write","w",n,where)
+                    self.assertEqual(phase(root,"w"),"done" if where=="after" else "commit")
+                    if where=="before":self.assertEqual(release(root,"w",0),"blocked")
+                    self.assertEqual(finish_write(root,n),"done")
+                    for i in range(n):
+                        self.assertEqual(release(root,"w",i),"released")
+                        self.assertEqual(apply(root,i),"applied")
+                        self.assertEqual(claim(root,"r",i),"held")
+                    self.assertEqual(activate(root,"r",n),"active")
+                    for i in range(n):self.assertEqual(read_sample(root,i),"sampled")
+                    self.cut(root,"finish_read","r",n,where)
+                    self.assertEqual(phase(root,"r"),"done" if where=="after" else "active")
+                    if where=="before":self.assertEqual(release(root,"r",0),"blocked")
+                    self.assertEqual(finish_read(root,n),(93,7)+(0,)*(n-2))
+                    for i in range(n):self.assertEqual(release(root,"r",i),"released")
+                    self.assertEqual(tuple(inspect(root,i)[0] for i in range(n)),(93,7)+(0,)*(n-2))
+        print("PARTIAL_RESERVATION_PROCESS_PASS histories=8 coordinator_crash_cuts=12 guest_atto=0")
 
     def test_pinned_roster_and_terminal_retries(self):
         for n in (2,3):
@@ -367,5 +439,12 @@ if __name__=="__main__":
         if verb=="claim":claim(Path(p),op,int(i),cut)
         elif verb=="release":release(Path(p),op,int(i),cut)
         elif verb=="apply":apply(Path(p),int(i),cut)
+        elif verb=="activate":activate(Path(p),op,int(i),cut)
+        elif verb=="finish_write":finish_write(Path(p),int(i),cut)
+        elif verb=="finish_read":finish_read(Path(p),int(i),cut)
         sys.exit(99)
+    if len(sys.argv)>1 and sys.argv[1]=="history":
+        _,_,p,op,n=sys.argv
+        print(json.dumps(process_history(Path(p),op,int(n))))
+        sys.exit(0)
     unittest.main()
