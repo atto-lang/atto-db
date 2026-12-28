@@ -1,0 +1,23 @@
+name: Theatre durable reader reservation (HOST WITNESS)
+on:
+  pull_request:
+    paths: ['tests/test_live_cursor_theatre_read_reservation.py','tests/test_live_cursor_theatre_independent.py','.github/workflows/theatre-read-reservation.yml']
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact source, real process kills and contention
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python3 tests/test_live_cursor_theatre_read_reservation.py
+          python3 -O tests/test_live_cursor_theatre_read_reservation.py

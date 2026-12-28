@@ -1,0 +1,24 @@
+name: Disposable SQLite schema migration reference
+on:
+  pull_request:
+    paths:
+      - 'reference/sqlite_schema_migration.py'
+      - 'tests/test_sqlite_schema_migration.py'
+      - 'tests/test_sqlite_schema_migration_model.py'
+      - '.github/workflows/sqlite-schema-migration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disposable-sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Real SQLite integration and bounded model
+        run: |
+          python3 -c 'import sys,sqlite3; print(sys.version,sqlite3.sqlite_version)'
+          python3 -m unittest discover -s tests -p 'test_sqlite_schema_migration*.py' -v
+          python3 -O -m unittest discover -s tests -p 'test_sqlite_schema_migration*.py' -v

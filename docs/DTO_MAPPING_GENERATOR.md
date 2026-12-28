@@ -1,0 +1,3 @@
+# Offline DTO expression generator
+
+A bounded int-only reference generator aligns stable field identities and emits accessor calls in destination constructor order. It accepts validated field descriptors, not reflection or arbitrary source fragments. The caller must establish that the named nominal types, zero-argument getters, and constructor actually have the specified pure scalar semantics. It does not generate declarations, implement compiler metadata, or prove native allocation behavior. Existing executed accessor guest contains exactly the generated expressions. The SMT checks are pointwise composition obligations with explicit intermediate-value and injectivity premises; the SAT control drops agreement. This is not an end-to-end compiler proof.

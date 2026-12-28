@@ -1,0 +1,2 @@
+fnc shift_value(int n): int { return (n ashr 56) + 43; }
+pub fnc main(): int { return shift_value(-1); }

@@ -1,0 +1,105 @@
+name: DTO native cross-product and integer admission proof
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_mp_*.c'
+      - 'tests/dto_mp_cross_product_test.c'
+      - 'tests/dto_mp_refinement_harness.c'
+      - 'formal/dto_mp_tag_admission.smt2'
+      - 'formal/dto_mp_machine_bounds.smt2'
+      - 'formal/dto_mp_i64_roundtrip.smt2'
+      - 'formal/dto_decimal_negative_i64.smt2'
+      - 'reference/dto_decimal_rescale.c'
+      - 'tests/dto_decimal_rescale_test.c'
+      - 'formal/dto_decimal_rescale.smt2'
+      - 'formal/dto_decimal_normalization.smt2'
+      - '.github/workflows/dto-native-cross-product.yml'
+permissions:
+  contents: read
+jobs:
+  cross-product:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Bind exact checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD HEAD^{tree}
+          git hash-object reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c tests/dto_mp_refinement_harness.c formal/dto_mp_tag_admission.smt2 formal/dto_mp_machine_bounds.smt2
+      - name: Native sanitizer matrix
+        run: |
+          set -eu
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_cross_product_test.c -o /tmp/dto-cross-product
+              /tmp/dto-cross-product
+              "$cc" -std=c11 -Wall -Wextra -Werror -O"$opt" -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_mp_read.c reference/dto_mp_write.c tests/dto_mp_refinement_harness.c -o /tmp/dto-refinement
+              /tmp/dto-refinement
+            done
+          done
+      - name: Exact SMT receipt
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30 z3 -smt2 formal/dto_mp_tag_admission.smt2 > /tmp/dto-smt-actual
+          printf 'unsat\nunsat\nunsat\nsat\nsat\n' > /tmp/dto-smt-expected
+          cat /tmp/dto-smt-actual
+          cmp /tmp/dto-smt-expected /tmp/dto-smt-actual
+      - name: Machine-width cursor bounds proof
+        run: |
+          set -eu
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-machine-expected
+          sed -e 's/64-bit/32-bit/g' -e 's/BitVec 64/BitVec 32/g' -e 's/ 64)/ 32)/g' formal/dto_mp_machine_bounds.smt2 > /tmp/dto-machine-32.smt2
+          for model in formal/dto_mp_machine_bounds.smt2 /tmp/dto-machine-32.smt2; do
+            timeout 30 z3 -smt2 "$model" > /tmp/dto-machine-actual
+            cat /tmp/dto-machine-actual
+            cmp /tmp/dto-machine-expected /tmp/dto-machine-actual
+          done
+      - name: Whole-domain signed i64 wire roundtrip and injectivity
+        run: |
+          set -eu
+          git hash-object formal/dto_mp_i64_roundtrip.smt2
+          timeout 30 z3 -smt2 formal/dto_mp_i64_roundtrip.smt2 > /tmp/dto-roundtrip-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-roundtrip-expected
+          cat /tmp/dto-roundtrip-actual
+          cmp /tmp/dto-roundtrip-expected /tmp/dto-roundtrip-actual
+      - name: Signed machine-width decimal accumulation proof
+        run: |
+          set -eu
+          test "$(git hash-object formal/dto_decimal_negative_i64.smt2)" = 97f61bb23e1e1648b96f41d1fd6eae3cad4a443a
+          timeout 30 z3 -smt2 formal/dto_decimal_negative_i64.smt2 > /tmp/dto-decimal-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/dto-decimal-expected
+          cat /tmp/dto-decimal-actual
+          cmp /tmp/dto-decimal-expected /tmp/dto-decimal-actual
+      - name: Exact fixed-scale decimal native matrix and proof
+        run: |
+          set -eu
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -O"$opt" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie reference/dto_decimal_rescale.c tests/dto_decimal_rescale_test.c -o /tmp/dto-rescale
+              /tmp/dto-rescale
+            done
+          done
+          test "$(git hash-object formal/dto_decimal_rescale.smt2)" = d84309019056d019423175a5f8f2a2cb9203e6c1
+          timeout 30 z3 -smt2 formal/dto_decimal_rescale.smt2 > /tmp/rescale-actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > /tmp/rescale-expected
+          cat /tmp/rescale-actual
+          cmp /tmp/rescale-actual /tmp/rescale-expected
+      - name: Canonical decimal normalization and uniqueness
+        run: |
+          set -eu
+          test "$(git hash-object formal/dto_decimal_normalization.smt2)" = fe483224ead2da292df3a21cdf8824ad21a75a17
+          timeout 30 z3 -smt2 formal/dto_decimal_normalization.smt2 > /tmp/normalization-actual
+          { for i in $(seq 1 22); do echo unsat; done; printf 'sat\nsat\nsat\n'; } > /tmp/normalization-expected
+          cat /tmp/normalization-actual
+          cmp /tmp/normalization-expected /tmp/normalization-actual

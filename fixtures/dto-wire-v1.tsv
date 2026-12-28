@@ -1,0 +1,12 @@
+zero	0	0	{"kind":"result","value":{"account_id":"0","balance":"0"},"variant":"ok"}	82aa6163636f756e745f696400a762616c616e636500
+ordinary	4	2	{"kind":"result","value":{"account_id":"4","balance":"2"},"variant":"ok"}	82aa6163636f756e745f696404a762616c616e636502
+negative_fix	-32	-1	{"kind":"result","value":{"account_id":"-32","balance":"-1"},"variant":"ok"}	82aa6163636f756e745f6964e0a762616c616e6365ff
+i8	-33	-128	{"kind":"result","value":{"account_id":"-33","balance":"-128"},"variant":"ok"}	82aa6163636f756e745f6964d0dfa762616c616e6365d080
+i16	-129	-32768	{"kind":"result","value":{"account_id":"-129","balance":"-32768"},"variant":"ok"}	82aa6163636f756e745f6964d1ff7fa762616c616e6365d18000
+i32	-32769	-2147483648	{"kind":"result","value":{"account_id":"-32769","balance":"-2147483648"},"variant":"ok"}	82aa6163636f756e745f6964d2ffff7fffa762616c616e6365d280000000
+i64	-2147483649	-9223372036854775808	{"kind":"result","value":{"account_id":"-2147483649","balance":"-9223372036854775808"},"variant":"ok"}	82aa6163636f756e745f6964d3ffffffff7fffffffa762616c616e6365d38000000000000000
+positive_fix	127	1	{"kind":"result","value":{"account_id":"127","balance":"1"},"variant":"ok"}	82aa6163636f756e745f69647fa762616c616e636501
+u8	128	255	{"kind":"result","value":{"account_id":"128","balance":"255"},"variant":"ok"}	82aa6163636f756e745f6964cc80a762616c616e6365ccff
+u16	256	65535	{"kind":"result","value":{"account_id":"256","balance":"65535"},"variant":"ok"}	82aa6163636f756e745f6964cd0100a762616c616e6365cdffff
+u32	65536	4294967295	{"kind":"result","value":{"account_id":"65536","balance":"4294967295"},"variant":"ok"}	82aa6163636f756e745f6964ce00010000a762616c616e6365ceffffffff
+u64	4294967296	9223372036854775807	{"kind":"result","value":{"account_id":"4294967296","balance":"9223372036854775807"},"variant":"ok"}	82aa6163636f756e745f6964cf0000000100000000a762616c616e6365cf7fffffffffffffff

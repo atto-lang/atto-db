@@ -1,0 +1,2 @@
+# Physical input extent qualification
+The truncation corpus now uses separately allocated input buffers of exactly the declared nonzero length, rather than a larger backing buffer. Zero length uses a one-byte allocation and a separate null test. Exact-length positive cases are also independently allocated. ASan makes reads beyond the requested extent detectable even if the logical bounds are ignored. This is finite dynamic evidence, not a proof for arbitrary pointers or all input byte strings.

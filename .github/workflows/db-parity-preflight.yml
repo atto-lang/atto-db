@@ -6,7 +6,7 @@ on:
       - 'ci/verify-five-backend-wal-parity.sh'
       - 'ci/test-five-backend-preflight.sh'
       - 'tests/guest/**'
-      - 'src/wal/frame.ores'
+      - 'src/wal/frame.atto'
       - 'ci/test-wal-nonfloating-byte-pack.sh'
       - 'ci/verify-native-wal-negative-challenge.sh'
       - 'ci/test-native-wal-negative-challenge.sh'

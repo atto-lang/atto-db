@@ -1,0 +1,67 @@
+name: Cranelift direct named remainder/modulus golden guests
+on:
+  pull_request:
+    paths:
+      - 'reference/dto_wire_named_mod_guests.py'
+      - 'fixtures/dto-wire-v1.tsv'
+      - 'ci/verify-cranelift-named-mod.sh'
+      - '.github/workflows/cranelift-named-mod-guests.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact DB source and build pinned Cranelift
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git init "$RUNNER_TEMP/cranelift"
+          git -C "$RUNNER_TEMP/cranelift" fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 593ae2a5c8964bd8f1118104839830054c4b0745
+          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse FETCH_HEAD)" = 593ae2a5c8964bd8f1118104839830054c4b0745
+          test "$(git -C "$RUNNER_TEMP/cranelift" rev-parse 'FETCH_HEAD^{tree}')" = 4b2c511fe6e73c072316b26b917dd84dc592ba9a
+          git -C "$RUNNER_TEMP/cranelift" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/cranelift"
+          cargo build --locked --bin orescranelift
+      - name: Execute direct-main named mod/rem guests
+        run: |
+          set -euo pipefail
+          python3 reference/dto_wire_byte_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/reference"
+          python3 reference/dto_wire_named_mod_guests.py fixtures/dto-wire-v1.tsv "$RUNNER_TEMP/named"
+          cmp "$RUNNER_TEMP/reference/manifest.tsv" "$RUNNER_TEMP/named/manifest.tsv"
+          test "$(wc -l < "$RUNNER_TEMP/named/manifest.tsv")" -eq 84
+          while IFS=$'\t' read -r name expected; do
+            test "$("$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/$name")" = "$expected"
+            echo "CRANELIFT_NAMED_MOD $name $expected"
+          done < "$RUNNER_TEMP/named/manifest.tsv"
+          while IFS=$'\t' read -r name expected; do
+            test "$("$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/$name")" = "$expected"
+            echo "CRANELIFT_NAMED_INTRINSIC $name $expected"
+          done < "$RUNNER_TEMP/named/specials.tsv"
+          if "$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/named/zero-divisor.atto" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then
+            echo "zero divisor unexpectedly succeeded" >&2; exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/out"
+          grep -Eiq 'divisor|division' "$RUNNER_TEMP/err"
+      - name: Reject invalid integer intrinsic arguments
+        run: |
+          set -euo pipefail
+          for expr in 'Integer.mod(1)' 'Integer.rem(1, 2, 3)' 'Integer.mod(true, 2)' 'Integer.rem(2, false)'; do
+            printf 'pub fnc main(): int { return %s; }\n' "$expr" > "$RUNNER_TEMP/invalid.atto"
+            if "$RUNNER_TEMP/cranelift/target/debug/orescranelift" run "$RUNNER_TEMP/invalid.atto" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then
+              echo "Unexpected admission: $expr"; exit 1
+            fi
+            test ! -s "$RUNNER_TEMP/out"
+            cat "$RUNNER_TEMP/err"
+            case "$expr" in
+              *true*|*false*) grep -F 'E_LINK_INTEGER_OPERANDS' "$RUNNER_TEMP/err";;
+              *) grep -E 'E_INTEGER_INTRINSIC_ARITY|unexpected token at byte' "$RUNNER_TEMP/err";;
+            esac
+          done

@@ -1,0 +1,71 @@
+; Machine-width counterpart to dto_mp_segments.smt2.
+; Models the C size_t admission expressions on 64-bit targets.
+; Assumes actual arrays have the declared extent; not a C refinement proof.
+(set-logic QF_BV)
+(declare-const cap (_ BitVec 64))
+(declare-const p (_ BitVec 64))
+(declare-const aw (_ BitVec 64))
+(declare-const bw (_ BitVec 64))
+(declare-const i (_ BitVec 64))
+(define-fun width ((w (_ BitVec 64))) Bool
+ (or (= w (_ bv1 64)) (= w (_ bv2 64)) (= w (_ bv3 64)) (= w (_ bv5 64)) (= w (_ bv9 64))))
+(assert (and (width aw) (width bw)))
+(define-fun total () (_ BitVec 64) (bvadd (_ bv20 64) (bvadd aw bw)))
+(define-fun admit () Bool (and (bvule p cap) (bvule total (bvsub cap p))))
+; Writer total cannot wrap and is in the advertised frame extent.
+(push)
+(assert (or (bvult total (_ bv22 64)) (bvugt total (_ bv38 64))))
+(check-sat)
+(pop)
+; Admitted end cursor cannot wrap or exceed capacity.
+(push)
+(assert admit)
+(assert (or (bvult (bvadd p total) p) (bvugt (bvadd p total) cap)))
+(check-sat)
+(pop)
+; All admitted byte addresses are in range, including a nonzero origin.
+(push)
+(assert admit)
+(assert (bvult i total))
+(assert (or (bvult (bvadd p i) p) (bvuge (bvadd p i) cap)))
+(check-sat)
+(pop)
+; Reader take(): guarded advance maintains cursor invariant.
+(declare-const n (_ BitVec 64))
+(push)
+(assert (and (bvule p cap) (bvule n (bvsub cap p))))
+(assert (or (bvult (bvadd p n) p) (bvugt (bvadd p n) cap)))
+(check-sat)
+(pop)
+; Reader tag byte: p < len implies p+1 does not wrap and <= len.
+(push)
+(assert (bvult p cap))
+(assert (or (bvule (bvadd p (_ bv1 64)) p) (bvugt (bvadd p (_ bv1 64)) cap)))
+(check-sat)
+(pop)
+; Writer payload shift count is in [0,56] on every entered iteration.
+(push)
+(assert (and (bvuge i (_ bv1 64)) (bvult i aw)))
+(assert (bvugt (bvmul (bvsub (bvsub aw i) (_ bv1 64)) (_ bv8 64)) (_ bv56 64)))
+(check-sat)
+(pop)
+; SAT control: a wrapped end check alone admits an invalid write.
+(push)
+(assert (bvule (bvadd p total) cap))
+(assert (not admit))
+(check-sat)
+(pop)
+; SAT control: missing initial cursor check permits subtraction underflow.
+(push)
+(assert (bvugt p cap))
+(assert (bvule total (bvsub cap p)))
+(check-sat)
+(pop)
+; SAT control: genuine admitted frame, including the largest width.
+(push)
+(assert admit)
+(assert (= aw (_ bv9 64)))
+(assert (= bw (_ bv9 64)))
+(assert (= p (_ bv7 64)))
+(check-sat)
+(pop)

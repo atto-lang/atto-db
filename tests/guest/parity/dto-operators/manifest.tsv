@@ -1,0 +1,15 @@
+baseline	42
+plain-if	42
+parenthesized-if	42
+and-condition	42
+helper-if	42
+mask-positive	42
+mask-negative	42
+unsigned-shift	255
+unsigned-shift-mask	42
+signed-shift-mask	42
+arithmetic-byte	42
+arithmetic-next-byte	255
+named-rem	42
+named-mod	42
+signed-shift	42

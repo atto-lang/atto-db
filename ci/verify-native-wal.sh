@@ -44,8 +44,14 @@ run_case() {
   file="$1"
   expected="$2"
   printf 'FIXTURE_SHA256='; sha256sum "$file"
-  timeout 20s "$ORESLANG_BIN" --check "$file" >"$tmp/check.out" 2>"$tmp/check.err"
-  timeout 20s "$ORESLANG_BIN" "$file" >"$tmp/actual" 2>"$tmp/runtime.err"
+  if timeout 20s "$ORESLANG_BIN" --check "$file" >"$tmp/check.out" 2>"$tmp/check.err"; then :; else
+    status=$?; echo "FAILED typecheck: $file (exit $status)" >&2
+    cat "$tmp/check.out" "$tmp/check.err" >&2; exit "$status"
+  fi
+  if timeout 20s "$ORESLANG_BIN" "$file" >"$tmp/actual" 2>"$tmp/runtime.err"; then :; else
+    status=$?; echo "FAILED guest execution: $file (exit $status)" >&2
+    cat "$tmp/actual" "$tmp/runtime.err" >&2; exit "$status"
+  fi
   printf '%s' "$expected" >"$tmp/expected"
   if ! cmp -s "$tmp/expected" "$tmp/actual"; then
     echo "FAILED exact stdout: $file" >&2
@@ -58,18 +64,18 @@ run_case() {
 run_case tests/guest/positive/frame-roundtrip.ores db:wal-roundtrip-ok
 run_case tests/guest/negative/frame-rejections.ores db:wal-rejections-ok
 run_case tests/guest/positive/frame-boundaries.ores db:wal-boundaries-ok
-run_case tests/guest/positive/frame-identity-extremes.ores db:wal-identities-ok
-run_case tests/guest/negative/frame-single-byte-flips.ores db:wal-byte-flips-ok
-run_case tests/guest/positive/frame-size-matrix.ores db:wal-size-matrix-ok
-run_case tests/guest/positive/frame-copy-isolation.ores db:wal-copy-isolation-ok
-run_case tests/guest/negative/frame-forged-header.ores db:wal-forged-header-ok
-run_case tests/guest/negative/frame-canonical-identity.ores db:wal-canonical-header-ok
-run_case tests/guest/positive/frame-binary-octets.ores db:wal-binary-octets-ok
-run_case tests/guest/negative/frame-prefix-suffix.ores db:wal-framing-ok
-run_case tests/guest/positive/frame-adler-collision.ores db:wal-adler-collision-ok
-run_case tests/guest/positive/frame-operation-is-not-dedup.ores db:wal-codec-not-dedup-ok
-run_case tests/guest/negative/frame-trailer-each-byte.ores db:wal-trailer-corruption-ok
-run_case tests/guest/positive/frame-u16-length-endian.ores db:wal-u16-endian-ok
-run_case tests/guest/negative/frame-highbit-identity-checksums.ores db:wal-highbit-identity-checksums-ok
+run_case tests/guest/positive/frame-identity-extremes.atto db:wal-identities-ok
+run_case tests/guest/negative/frame-single-byte-flips.atto db:wal-byte-flips-ok
+run_case tests/guest/positive/frame-size-matrix.atto db:wal-size-matrix-ok
+run_case tests/guest/positive/frame-copy-isolation.atto db:wal-copy-isolation-ok
+run_case tests/guest/negative/frame-forged-header.atto db:wal-forged-header-ok
+run_case tests/guest/negative/frame-canonical-identity.atto db:wal-canonical-header-ok
+run_case tests/guest/positive/frame-binary-octets.atto db:wal-binary-octets-ok
+run_case tests/guest/negative/frame-prefix-suffix.atto db:wal-framing-ok
+run_case tests/guest/positive/frame-adler-collision.atto db:wal-adler-collision-ok
+run_case tests/guest/positive/frame-operation-is-not-dedup.atto db:wal-codec-not-dedup-ok
+run_case tests/guest/negative/frame-trailer-each-byte.atto db:wal-trailer-corruption-ok
+run_case tests/guest/positive/frame-u16-length-endian.atto db:wal-u16-endian-ok
+run_case tests/guest/negative/frame-highbit-identity-checksums.atto db:wal-highbit-identity-checksums-ok
 test "$completed_cases" -eq 16 || { echo 'incomplete guest codec corpus' >&2; exit 1; }
 echo 'GUEST_WAL_CODEC_ONLY_PASS cases=16; NO AUTHENTICATION, NO DURABILITY CLAIM'

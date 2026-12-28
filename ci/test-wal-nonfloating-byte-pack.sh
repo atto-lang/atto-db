@@ -3,18 +3,18 @@
 set -eu
 export LC_ALL=C
 for file in \
-  src/wal/frame.ores \
-  tests/guest/negative/frame-canonical-identity.ores \
-  tests/guest/negative/frame-forged-header.ores \
-  tests/guest/negative/frame-trailer-each-byte.ores; do
+  src/wal/frame.atto \
+  tests/guest/negative/frame-canonical-identity.atto \
+  tests/guest/negative/frame-forged-header.atto \
+  tests/guest/negative/frame-trailer-each-byte.atto; do
   test -f "$file" || { echo "missing byte packing source: $file" >&2; exit 1; }
   if grep -nE '[[:space:]]/[[:space:]]*[0-9]+' "$file"; then
     echo "source int/float byte packing forbidden: $file" >&2
     exit 1
   fi
 done
-grep -q 'number >> 8' src/wal/frame.ores
-grep -q 'rest >> 8' src/wal/frame.ores
+grep -q 'number >> 8' src/wal/frame.atto
+grep -q 'rest >> 8' src/wal/frame.atto
 for n in 0 1 255 256 257 65520 65535 2147483647; do
   hi=$((n >> 8))
   lo=$((n - hi * 256))

@@ -25,7 +25,7 @@ The new GitHub workflow `.github/workflows/db-shard-publication-host.yml` is ind
 ## Remaining P0 gates
 
 - Security review of the actual `WalRuntimeGrant` context issuance boundary, independent descriptor exclusive lifetime pin and real `RuntimeAuthority` + actor scheduler integration in Java/Graal; same contract in LLVM.
-- Compiler/guest checks for `src/shard/shard_actor.ores`, sealed state and message admission. The actor currently rejects all DATA: **there are no guest get/put/delete APIs**.
+- Compiler/guest checks for `src/shard/shard_actor.atto`, sealed state and message admission. The actor currently rejects all DATA: **there are no guest get/put/delete APIs**.
 - WAL replay and persistent cross-restart operation-ID resolution; validation of recovery manifest *and actual canonical index image*; checkpoint write, file fsync, rename and parent directory dirsync; crash and power-loss fault injection.
 - Explicit guest committed ACK contract only after durable WAL sync, runtime fenced publication and verified recovery. Do not convert the host-local `Published` record into an ACK.
 - Private cross-org source transfer under issue #15 still awaits separate independent reviewer approval of exact source tree/destination/collaborator and cleanup scope. No private source was copied to another org in this PR.

@@ -1,6 +1,6 @@
 # Stage 9 — bounded candidate replay index (native Oreslang source)
 
-**Scope:** `src/shard/candidate_index.ores` implements a pure, in-memory key/value *candidate* index for ODB1 record frames. This is not a live actor-owned database, not a durable write path, and not a runtime-issued storage capability. The index is only a potential materialization target after an independently trusted, complete, exclusive-lease recovery scan. No method can issue an ACK or promote candidate data to committed state.
+**Scope:** `src/shard/candidate_index.atto` implements a pure, in-memory key/value *candidate* index for ODB1 record frames. This is not a live actor-owned database, not a durable write path, and not a runtime-issued storage capability. The index is only a potential materialization target after an independently trusted, complete, exclusive-lease recovery scan. No method can issue an ACK or promote candidate data to committed state.
 
 ## Safety and resource contract
 
@@ -16,9 +16,9 @@
 
 Run `ci/verify-native-candidate-index-stage9.sh` with an independently pinned Oreslang executable, compiler SHA-256, Git HEAD and tree pins. The script inherits the earlier WAL, replay-window, storage and transaction source/guest gates before checking this module and executing the two stage-9 fixtures. Expected exact (no trailing newline):
 
-- `tests/guest/positive/candidate-index-lifecycle.ores` → `db:candidate-index-lifecycle-ok`
-- `tests/guest/negative/candidate-index-rejections.ores` → `db:candidate-index-rejections-ok`
-- `tests/guest/negative/candidate-index-wal-budget.ores` → `db:candidate-index-wal-budget-ok` (937 maximum-sized frames fit; the next does not; a smaller replacement at the same sequence and operation ID succeeds)
+- `tests/guest/positive/candidate-index-lifecycle.atto` → `db:candidate-index-lifecycle-ok`
+- `tests/guest/negative/candidate-index-rejections.atto` → `db:candidate-index-rejections-ok`
+- `tests/guest/negative/candidate-index-wal-budget.atto` → `db:candidate-index-wal-budget-ok` (937 maximum-sized frames fit; the next does not; a smaller replacement at the same sequence and operation ID succeeds)
 
 These fixtures are **source only until the actual Oreslang compiler executes them**. Host JVM tests, synthetic models or a clean syntax shell check do not constitute guest backend parity.
 

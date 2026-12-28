@@ -1,0 +1,2 @@
+fnc rem_value(int n): int { return Integer.rem(n, 256) + 256; }
+pub fnc main(): int { return rem_value(-214); }

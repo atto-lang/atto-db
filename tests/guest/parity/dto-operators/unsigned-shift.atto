@@ -1,0 +1,2 @@
+fnc shifted(int n): int { return n >>> 56; }
+pub fnc main(): int { return shifted(-1); }

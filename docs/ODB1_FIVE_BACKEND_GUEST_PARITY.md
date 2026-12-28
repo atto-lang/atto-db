@@ -103,7 +103,7 @@ Compiled real `.ores` guests and exact-head CI execution are still required.
 The earlier nine- and fifteen-case counts above describe their historical
 stages. The current native ODB1 codec matrix extends them to **16 fixtures per
 backend, 80 required Oreslang guest executions**. The new negative fixture
-`frame-highbit-identity-checksums.ores` independently asserts the precise
+`frame-highbit-identity-checksums.atto` independently asserts the precise
 Adler32 footer for all four forged u32 high bits before requiring a normal
 `Result.Err` return rather than a checked-arithmetic trap. Re-decoding the
 untouched source frame after each mutation checks its continued validity.

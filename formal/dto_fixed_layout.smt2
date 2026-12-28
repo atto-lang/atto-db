@@ -1,0 +1,33 @@
+; Fixed-width 8-byte slots; mathematical integer arithmetic.
+(set-logic QF_LIA)
+(declare-const n Int)
+(declare-const i Int)
+(declare-const j Int)
+(declare-const b Int)
+(declare-const c Int)
+(assert (and (>= n 0) (<= n 8)))
+(assert (and (>= i 0) (< i n) (>= j 0) (< j n)))
+(assert (and (>= b 0) (< b 8) (>= c 0) (< c 8)))
+(define-fun address ((slot Int) (byte Int)) Int (+ (* 8 slot) byte))
+; Every byte fits its exact-size buffer.
+(push)
+(assert (or (< (address i b) 0) (>= (address i b) (* 8 n))))
+(check-sat)
+(pop)
+; Distinct slots cannot overlap, even at different byte offsets.
+(push)
+(assert (distinct i j))
+(assert (= (address i b) (address j c)))
+(check-sat)
+(pop)
+; All physical offsets fit unsigned 8-bit range (maximum 63).
+(push)
+(assert (> (address i b) 63))
+(check-sat)
+(pop)
+; Adjacent logical slots with a wrong stride of 7 can overlap.
+(push)
+(assert (= j (+ i 1)))
+(assert (= (+ (* 7 i) b) (+ (* 7 j) c)))
+(check-sat)
+(pop)

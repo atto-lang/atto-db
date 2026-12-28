@@ -4,7 +4,7 @@
 
 ## Shared guest requirements
 
-The source in `src/wal/frame.ores` and its positive/negative guest tests require, at minimum:
+The source in `src/wal/frame.atto` and its positive/negative guest tests require, at minimum:
 - imported `wal_frame` modules and exported names;
 - `class Frame`, `List<int>` allocation/index/mutation and `Result<T,String>` / `Ok` / `Err`;
 - loops, branches, helper functions, comparisons, exact signed 32-bit byte operations (including `>> 8`), and bounded Adler-style A/B checksum limbs;
@@ -52,7 +52,7 @@ Any PR/source-org CI job with `runner_id=null` and `steps=[]` provides **zero ex
 
 The native ODB1 matrix now requires **16 byte-exact guest cases per backend**
 (80 executions across five independently attested backends), plus the
-metamorphic syntax challenge. Added `tests/guest/negative/frame-highbit-identity-checksums.ores`,
+metamorphic syntax challenge. Added `tests/guest/negative/frame-highbit-identity-checksums.atto`,
 which independently verifies four recomputed Adler32 footer vectors and then
 requires `wal_frame.decode` to reject a set high bit for each signed-i31 field:
 tenant, generation, sequence, and operation ID. This specifically tests

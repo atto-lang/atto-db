@@ -1,0 +1,47 @@
+; Commit-on-success model for caller-owned contiguous byte frame.
+(set-logic QF_AUFLIA)
+(declare-const len Int)
+(declare-const start Int)
+(declare-const need Int)
+(declare-const old (Array Int Int))
+(declare-const bytes (Array Int Int))
+(assert (and (>= len 0) (>= need 0)))
+(define-fun admit () Bool
+  (and (>= start 0) (>= len need) (<= start (- len need))))
+(define-fun published () (Array Int Int)
+  (ite admit
+    (store old start (select bytes start))
+    old))
+; Every invalid-capacity case preserves the entire abstract destination.
+(push)
+(assert (not admit))
+(assert (distinct published old))
+(check-sat)
+(pop)
+; An admitted frame has a nonnegative start and a complete in-bounds extent.
+(push)
+(assert admit)
+(assert (or (< start 0) (> (+ start need) len)))
+(check-sat)
+(pop)
+; Caller buffer size and requested interval must both fit before stores.
+(push)
+(assert (and (>= len need) (>= start 0) (> start (- len need))))
+(assert admit)
+(check-sat)
+(pop)
+; SAT control: an undersized caller buffer is rejected and observable.
+(push)
+(assert (>= need 1))
+(assert (< len need))
+(assert (not admit))
+(check-sat)
+(pop)
+; SAT control: a nonzero start with spare prefix/suffix is admitted.
+(push)
+(assert (= len 40))
+(assert (= need 30))
+(assert (= start 5))
+(assert admit)
+(check-sat)
+(pop)

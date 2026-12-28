@@ -7,7 +7,7 @@ sh ci/verify-native-single-record-txn-stage5.sh
 : "${ORESLANG_BIN:?independently attested Oreslang executable required}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-source=src/shard/candidate_index.ores
+source=src/shard/candidate_index.atto
 if ! timeout 20s "$ORESLANG_BIN" --check "$source" >"$tmp/check.out" 2>"$tmp/check.err"; then
   echo "FAILED candidate index source compiler check: $source" >&2
   cat "$tmp/check.err" >&2
@@ -37,7 +37,7 @@ verify_case() {
   fi
   echo "CANDIDATE_INDEX_GUEST_EXECUTED_PASS $file"
 }
-verify_case tests/guest/positive/candidate-index-lifecycle.ores db:candidate-index-lifecycle-ok
-verify_case tests/guest/negative/candidate-index-rejections.ores db:candidate-index-rejections-ok
-verify_case tests/guest/negative/candidate-index-wal-budget.ores db:candidate-index-wal-budget-ok
+verify_case tests/guest/positive/candidate-index-lifecycle.atto db:candidate-index-lifecycle-ok
+verify_case tests/guest/negative/candidate-index-rejections.atto db:candidate-index-rejections-ok
+verify_case tests/guest/negative/candidate-index-wal-budget.atto db:candidate-index-wal-budget-ok
 echo 'CANDIDATE_ONLY; NO ACTOR STORAGE AUTHORITY, COMMIT ACK, FSYNC OR RECOVERY PROOF'

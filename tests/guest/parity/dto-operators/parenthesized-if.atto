@@ -1,0 +1,1 @@
+pub fnc main(): int { if (1 eq 1) then return 42; fi return 7; }

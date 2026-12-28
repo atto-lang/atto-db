@@ -1,0 +1,90 @@
+// Bounded candidate guest DTO writer; owned List allocation, not zero-GC.
+define module dto_messagepack as
+  fnc tag(int n): int {
+    if n >= -32 && n <= 127; then return -1; fi
+    if n >= 0; then
+      if n <= 255; then return 204; fi
+      if n <= 65535; then return 205; fi
+      if n <= 4294967295; then return 206; fi
+      return 207;
+    fi
+    if n >= -128; then return 208; fi
+    if n >= -32768; then return 209; fi
+    if n >= -2147483648; then return 210; fi
+    return 211;
+  }
+  fnc width(int t): int {
+    if t == -1; then return 1; fi
+    if t == 204 || t == 208; then return 2; fi
+    if t == 205 || t == 209; then return 3; fi
+    if t == 206 || t == 210; then return 5; fi
+    return 9;
+  }
+  fnc append_integer(borrow mut List<int> output, int n): void {
+    val int t = tag(n);
+    val int w = width(t);
+    if t == -1; then
+      output.add(n & 255);
+      return;
+    fi
+    output.add(t);
+    for (let i = 1; i < w; i++) {
+      output.add((n >>> ((w - i - 1) * 8)) & 255);
+    }
+    return;
+  }
+  pub fnc encode(int account_id, int balance): List<int> {
+    val List<int> output = new List<int>();
+    output.add(130); output.add(170);
+    output.add(97); output.add(99); output.add(99); output.add(111);
+    output.add(117); output.add(110); output.add(116); output.add(95);
+    output.add(105); output.add(100);
+    append_integer(borrow! mut output, account_id);
+    output.add(167); output.add(98); output.add(97); output.add(108);
+    output.add(97); output.add(110); output.add(99); output.add(101);
+    append_integer(borrow! mut output, balance);
+    return output;
+  }
+  // Caller-owned preallocated Array writer. The caller reserves the entire
+  // frame before entry; this function never constructs or grows a collection.
+  fnc append_integer_into(borrow mut Array<int> output, int pos, int n): int {
+    val int t = tag(n);
+    val int w = width(t);
+    if t == -1; then
+      output.set(pos, n & 255);
+      return pos + 1;
+    fi
+    output.set(pos, t);
+    for (let i = 1; i < w; i++) {
+      output.set(pos + i, (n >>> ((w - i - 1) * 8)) & 255);
+    }
+    return pos + w;
+  }
+
+  // Returns bytes written, or -1 without modifying output when capacity is
+  // insufficient or the requested start is invalid. No List/Array allocation.
+  pub fnc encode_into(borrow mut Array<int> output, int start, int account_id, int balance): int {
+    val int account_tag = tag(account_id);
+    val int balance_tag = tag(balance);
+    val int total = 20 + width(account_tag) + width(balance_tag);
+    if start < 0; then return -1; fi
+    if output.size < total; then return -1; fi
+    if start > output.size - total; then return -1; fi
+
+    output.set(start, 130);
+    output.set(start + 1, 170);
+    output.set(start + 2, 97); output.set(start + 3, 99);
+    output.set(start + 4, 99); output.set(start + 5, 111);
+    output.set(start + 6, 117); output.set(start + 7, 110);
+    output.set(start + 8, 116); output.set(start + 9, 95);
+    output.set(start + 10, 105); output.set(start + 11, 100);
+    let mut int pos = append_integer_into(borrow! mut output, start + 12, account_id);
+    output.set(pos, 167);
+    output.set(pos + 1, 98); output.set(pos + 2, 97);
+    output.set(pos + 3, 108); output.set(pos + 4, 97);
+    output.set(pos + 5, 110); output.set(pos + 6, 99);
+    output.set(pos + 7, 101);
+    pos = append_integer_into(borrow! mut output, pos + 8, balance);
+    return pos - start;
+  }
+end
