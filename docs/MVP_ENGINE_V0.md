@@ -8,7 +8,7 @@ an offline receipt inspector are separate draft PRs (#2 and #3).
 ## Exact scope and planned source layout
 
 ```text
-src/wal/frame.ores                  PRESENT: bounded v1 single-record encode/decode
+src/wal/frame.atto                  PRESENT: bounded v1 single-record encode/decode
 src/storage/capability.ores         TODO: opaque runtime-granted storage authority
 src/storage/storage_actor.ores      TODO: isolated async append/sync/rename/fence
 src/wal/wal_actor.ores              TODO: non-reentrant WAL owner/recovery
@@ -57,7 +57,7 @@ No blocking I/O or suspension in a critical region.
   retain durable WAL needed by prior generation until verified; replay from
   last valid checkpoint. Never truncate old WAL based solely on rename.
 
-### WAL frame v1 present in `src/wal/frame.ores`
+### WAL frame v1 present in `src/wal/frame.atto`
 
 ```text
 offset  bytes  field

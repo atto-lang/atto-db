@@ -35,6 +35,11 @@ printf 'SOURCE_COMMIT=%s\nSOURCE_TREE=%s\nCOMPILER_BINARY_SHA256=%s\n' \
   "$actual_commit" "$actual_tree" "$ORESLANG_COMPILER_SHA256"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+# Both --check and normal execution must reject a malformed *copy* of a
+# known-good guest in the same import-relative directory. This rejects
+# accept-all stubs before awarding any native guest case credit.
+sh ci/verify-native-wal-negative-challenge.sh
+completed_cases=0
 run_case() {
   file="$1"
   expected="$2"
@@ -53,9 +58,24 @@ run_case() {
     cat "$tmp/runtime.err" >&2
     exit 1
   fi
+  completed_cases=$((completed_cases + 1))
   echo "GUEST_EXECUTED_PASS $file"
 }
 run_case tests/guest/positive/frame-roundtrip.ores db:wal-roundtrip-ok
 run_case tests/guest/negative/frame-rejections.ores db:wal-rejections-ok
 run_case tests/guest/positive/frame-boundaries.ores db:wal-boundaries-ok
-echo 'GUEST_WAL_CODEC_ONLY_PASS cases=3; NO DURABILITY CLAIM'
+run_case tests/guest/positive/frame-identity-extremes.atto db:wal-identities-ok
+run_case tests/guest/negative/frame-single-byte-flips.atto db:wal-byte-flips-ok
+run_case tests/guest/positive/frame-size-matrix.atto db:wal-size-matrix-ok
+run_case tests/guest/positive/frame-copy-isolation.atto db:wal-copy-isolation-ok
+run_case tests/guest/negative/frame-forged-header.atto db:wal-forged-header-ok
+run_case tests/guest/negative/frame-canonical-identity.atto db:wal-canonical-header-ok
+run_case tests/guest/positive/frame-binary-octets.atto db:wal-binary-octets-ok
+run_case tests/guest/negative/frame-prefix-suffix.atto db:wal-framing-ok
+run_case tests/guest/positive/frame-adler-collision.atto db:wal-adler-collision-ok
+run_case tests/guest/positive/frame-operation-is-not-dedup.atto db:wal-codec-not-dedup-ok
+run_case tests/guest/negative/frame-trailer-each-byte.atto db:wal-trailer-corruption-ok
+run_case tests/guest/positive/frame-u16-length-endian.atto db:wal-u16-endian-ok
+run_case tests/guest/negative/frame-highbit-identity-checksums.atto db:wal-highbit-identity-checksums-ok
+test "$completed_cases" -eq 16 || { echo 'incomplete guest codec corpus' >&2; exit 1; }
+echo 'GUEST_WAL_CODEC_ONLY_PASS cases=16; NO AUTHENTICATION, NO DURABILITY CLAIM'
