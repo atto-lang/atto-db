@@ -120,10 +120,10 @@ define module wal_replay_window as
         if decoded.is_err(); then return Err("invalid_complete_frame"); fi
         // Checksum and every field are verified by the exact frame codec.
         seen_operations.add(operation_id);
-        last_sequence = sequence;
-        last_generation = generation;
-        records = records + 1;
-        offset = offset + frame_length;
+        set last_sequence <- sequence;
+        set last_generation <- generation;
+        set records <- records + 1;
+        set offset <- offset + frame_length;
       fi
     }
     if offset != input.length; then return Err("too_many_records"); fi

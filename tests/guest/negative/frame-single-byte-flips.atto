@@ -15,7 +15,7 @@ pub routine main(): void {
     for (let i = 0; i < 32; i++) {
       if i == changed_at; then
         let int bumped = original.get(i) + 1;
-        if bumped == 256; then bumped = 0; fi
+        if bumped == 256; then set bumped <- 0; fi
         damaged.add(bumped);
       else
         damaged.add(original.get(i));

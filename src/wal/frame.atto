@@ -35,7 +35,7 @@ define module wal_frame as
     for (let i = 0; i < 4; i++) {
       let int upper = rest >> 8;
       output.add(rest - upper * 256);
-      rest = upper;
+      set rest <- upper;
     }
     return;
   }
@@ -56,10 +56,10 @@ define module wal_frame as
     let int a = 1;
     let int b = 0;
     for (let i = 0; i < length; i++) {
-      a = a + output.get(i);
-      if a >= 65521; then a = a - 65521; fi
-      b = b + a;
-      if b >= 65521; then b = b - 65521; fi
+      set a <- a + output.get(i);
+      if a >= 65521; then set a <- a - 65521; fi
+      set b <- b + a;
+      if b >= 65521; then set b <- b - 65521; fi
     }
     append_u16(borrow! mut output, a);
     append_u16(borrow! mut output, b);
@@ -70,10 +70,10 @@ define module wal_frame as
     let int a = 1;
     let int b = 0;
     for (let i = 0; i < length; i++) {
-      a = a + input.get(i);
-      if a >= 65521; then a = a - 65521; fi
-      b = b + a;
-      if b >= 65521; then b = b - 65521; fi
+      set a <- a + input.get(i);
+      if a >= 65521; then set a <- a - 65521; fi
+      set b <- b + a;
+      if b >= 65521; then set b <- b - 65521; fi
     }
     return read_u16(borrow! input, length) == a &&
       read_u16(borrow! input, length + 2) == b;
