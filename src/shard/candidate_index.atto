@@ -68,12 +68,12 @@ define module db_candidate_index as
 
       let int at = -1;
       for (let i = 0; i < self.keys.length; i++) {
-        if keys_equal(self.keys.get(i), frame.key); then at = i; fi
+        if keys_equal(self.keys.get(i), frame.key); then set at <- i; fi
       }
       let int old_size = 0;
       if at >= 0; then
         if self.present.get(at); then
-          old_size = self.values.get(at).length;
+          set old_size <- self.values.get(at).length;
         fi
       fi
       if frame.kind == 1; then

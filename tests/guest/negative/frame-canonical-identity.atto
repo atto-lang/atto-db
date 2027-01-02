@@ -29,10 +29,10 @@ pub routine main(): void {
     let int a = 1;
     let int b = 0;
     for (let i = 0; i < 28; i++) {
-      a = a + forged.get(i);
-      if a >= 65521; then a = a - 65521; fi
-      b = b + a;
-      if b >= 65521; then b = b - 65521; fi
+      set a <- a + forged.get(i);
+      if a >= 65521; then set a <- a - 65521; fi
+      set b <- b + a;
+      if b >= 65521; then set b <- b - 65521; fi
     }
     forged.set(28, a - ((a >> 8) * 256));
     forged.set(29, a >> 8);

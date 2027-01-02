@@ -24,10 +24,10 @@ pub routine main(): void {
     let int a = 1;
     let int b = 0;
     for (let at = 0; at < 28; at++) {
-      a = a + modified.get(at);
-      if a >= 65521; then a = a - 65521; fi
-      b = b + a;
-      if b >= 65521; then b = b - 65521; fi
+      set a <- a + modified.get(at);
+      if a >= 65521; then set a <- a - 65521; fi
+      set b <- b + a;
+      if b >= 65521; then set b <- b - 65521; fi
     }
     modified.set(28, a - ((a >> 8) * 256));
     modified.set(29, a >> 8);

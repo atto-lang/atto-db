@@ -84,7 +84,7 @@ define module dto_messagepack as
     output.set(pos + 3, 108); output.set(pos + 4, 97);
     output.set(pos + 5, 110); output.set(pos + 6, 99);
     output.set(pos + 7, 101);
-    pos = append_integer_into(borrow! mut output, pos + 8, balance);
+    set pos <- append_integer_into(borrow! mut output, pos + 8, balance);
     return pos - start;
   }
 end
